@@ -1,0 +1,17 @@
+SEAOIL REDESIGN - INSTALLATION NOTES
+
+This archive contains the existing Laravel project with a visual refresh applied to:
+- resources/views/layouts/app.blade.php (shared branded sidebar, responsive header/footer)
+- resources/views/dashboard/index.blade.php (welcome hero and SeaOil chart accents)
+
+Existing controllers, models, routes, migrations, and module views were retained.
+The archive intentionally excludes .env, vendor, node_modules, .git, runtime logs, and generated bootstrap cache.
+
+SETUP
+1. Back up your current project folder.
+2. Extract this archive. Copy the contents of the Gas_station folder into your existing project folder, allowing the two updated Blade files to replace the originals.
+3. Keep your existing .env file; do not replace it.
+4. Run: php artisan view:clear
+5. Refresh the browser (Ctrl + F5).
+
+If your project uses Vite for its own CSS/JS, continue running npm run dev in a separate terminal. This redesign keeps the existing Tailwind CDN setup in the shared layout.
