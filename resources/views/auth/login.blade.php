@@ -23,5 +23,12 @@
         </div>
         <button class="btn btn-warning w-100">Sign in</button>
     </form>
+    <section class="station-login-install" data-install-seaoil hidden>
+        <button class="btn btn-outline-primary w-100" type="button" aria-controls="seaoil-install-help" aria-expanded="false">Install SeaOil</button>
+        <div id="seaoil-install-help" class="small mt-3" hidden>
+            <p class="mb-2"><strong>iPhone or iPad</strong> Open SeaOil in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Enable <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</p>
+            <p class="mb-0"><strong>Other browsers</strong> Look for <strong>Install</strong> or <strong>Add to Home Screen</strong> in the address bar or browser menu. In Safari on Mac, choose <strong>File → Add to Dock</strong>.</p>
+        </div>
+    </section>
 </section>
 @endsection

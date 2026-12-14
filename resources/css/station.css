@@ -304,6 +304,8 @@ body:has(.station-guest) { background: radial-gradient(ellipse at top, #fff1b9, 
 }
 .station-header :is(.btn, .btn-sm), .station-login :is(.btn, .form-control) { min-height: var(--station-control-height); }
 .station-login-form { padding: clamp(1.25rem, 4vw, 2rem); }
+.station-login-install { border-top: 1px solid var(--station-border); padding: 1rem clamp(1.25rem, 4vw, 2rem); }
+[data-form-offline] { flex-basis: 100%; grid-column: 1 / -1; }
 .station-login .form-control { font-size: 1rem; }
 .station-content :is(.row > *, fieldset, input, select) { min-width: 0; }
 .station-content :is(.station-form-buttons, .station-actions) .btn { max-width: 100%; }
@@ -662,6 +664,21 @@ body:has(.station-guest) { background: radial-gradient(ellipse at top, #fff1b9, 
 
 .station-dashboard .station-dashboard-notices .card {
     border-radius: .75rem;
+}
+
+@media (max-width: 991.98px) {
+    .station-shell {
+        --station-control-height: 2.75rem;
+        --station-compact-height: 2.75rem;
+    }
+    .station-dashboard :is(.station-account .btn-sm, .station-content .btn-sm) {
+        min-height: var(--station-compact-height);
+    }
+    .station-content .station-table-pagination .page-link { min-width: var(--station-control-height); }
+    .station-content :is(.table-responsive, .station-chart-scroll) {
+        max-width: 100%;
+        overscroll-behavior-x: contain;
+    }
 }
 
 @media (max-width: 575.98px) {

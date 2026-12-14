@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\PreventResponseCaching;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -11,6 +12,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->append(PreventResponseCaching::class);
+
         // This is where we tell Laravel how to handle the 'role' checks
         $middleware->alias([
             'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,

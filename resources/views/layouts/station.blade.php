@@ -3,6 +3,11 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#032137">
+    @if(request()->getBasePath() === '')
+        <link rel="manifest" href="{{ url('manifest.webmanifest') }}">
+        <link rel="apple-touch-icon" href="{{ url('pwa/icon-192.png') }}">
+    @endif
     <link rel="icon" type="image/png" href="{{ asset('images/seaoil_gas_station.png') }}">
     <title>@yield('title') | {{ config('app.station_name') }}</title>
     @stack('styles')
@@ -67,6 +72,9 @@
         </header>
 @endauth
         <main id="station-main" tabindex="-1" @class(['station-content' => auth()->check(), 'station-guest' => auth()->guest()])>
+            <div class="alert alert-warning mb-3 no-print" role="status" data-station-offline hidden>
+                You're offline. Connect to the station server to submit changes.
+            </div>
             @if(session('success')) <div class="alert alert-success" role="status">{{ session('success') }}</div> @endif
             @php($summaryErrors = collect($errors->messages())->except($inlineErrorKeys ?? [])->flatten(1))
             @if($summaryErrors->isNotEmpty())

@@ -1,4 +1,5 @@
 import 'bootstrap/js/dist/offcanvas';
+import './pwa';
 import { clearCompletedPosDraft, initializePosCart } from './pos-cart';
 
 const tankReadingForm = document.querySelector('[data-tank-readings]');

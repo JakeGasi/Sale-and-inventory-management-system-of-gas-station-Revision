@@ -1,0 +1,25 @@
+# Git metadata, host dependencies, and local tests
+.git
+.github
+node_modules
+vendor
+tests
+.phpunit.result.cache
+
+# Environment secrets and database copies
+.env*
+auth.json
+storage/*.key
+database/*.sqlite*
+**/*.sql
+
+# Local files rebuilt or created inside the image
+public/build
+public/hot
+public/storage
+bootstrap/cache/*.php
+storage/app/**
+storage/framework/cache/**
+storage/framework/sessions/**
+storage/framework/views/**
+storage/logs/**

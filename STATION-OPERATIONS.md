@@ -2,7 +2,28 @@
 
 ## Local branding assets
 
-Place the approved standalone SeaOil logo at `public/images/seaoil-system-logo.png`. The sidebar and login page pick it up automatically and preserve its proportions. They show a text wordmark until the file is present. Use the built Vite assets for local XAMPP and offline operation.
+The PWA icons in `public/pwa` use the fuel-nozzle mark from `public/images/seaoil-system-logo.png`. Build the Vite assets for the local XAMPP installation.
+
+## Install and test SeaOil locally
+
+1. Build the assets with `npm ci` and `npm run build`. Start the app with `php artisan serve --host=127.0.0.1 --port=8000`. For Apache, use a virtual host whose document root is the Laravel `public` directory. The installable app uses the origin root for its launch URL and scope.
+2. Open `http://127.0.0.1:8000/login` in Chrome or Edge. In DevTools under **Application**, inspect **Manifest** and **Service Workers**. Check that the manifest shows both icons and that `/service-worker.js` is activated.
+3. Click **Install SeaOil** and accept the browser prompt. Launch the app from its shortcut and confirm that it opens in standalone mode. On iPhone or iPad, use Safari’s **Share → Add to Home Screen**, enable **Open as Web App** if offered, and tap **Add**. [Apple’s iPhone installation steps](https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26)
+4. On an already loaded page, toggle **Offline** in DevTools. Try a form in an isolated test copy and confirm that it shows a connection message. Navigate to a station page and verify that the offline notice replaces the page. Inspect **Cache Storage** to confirm that it contains the offline notice and icons. Restore connectivity and choose **Return to SeaOil**.
+5. In a test database, open an authorized shift and complete a test POS sale. Repeated submissions with the same checkout key return the original receipt. Check the stock change and sales history against that receipt.
+
+The service worker never queues or retries submissions. For a disconnect during checkout, check the receipt or sales history when the connection returns. A local station server can continue to operate while Internet access is down if staff can still reach that server.
+
+## Future deployment from GitHub
+
+Commit the application source, manifest, icon files, worker, and Docker configuration. The Docker build installs dependencies from the lockfiles, builds the Vite assets, and serves the Laravel `public` directory over Apache. Database credentials, application keys, writable storage, and build outputs belong outside the source repository.
+
+- **Render** can build the included Dockerfile from the GitHub repository. Select the Docker runtime, leave the start command at the image default, and use `/up` as the health check. Apache uses Render’s `PORT` and defaults to `10000`. [Render web service port binding](https://render.com/docs/web-services#port-binding)
+- **Clever Cloud** can build the same Dockerfile from the project root. Select the Docker runtime and run it with `PORT=8080`. Map the linked add-on’s `MYSQL_ADDON_HOST`, `MYSQL_ADDON_PORT`, `MYSQL_ADDON_DB`, `MYSQL_ADDON_USER`, and `MYSQL_ADDON_PASSWORD` to `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD`, respectively. Use `DB_CONNECTION=mysql`. If using these individual settings, clear any old `DB_URL` that points to a different database. [Clever Cloud Docker documentation](https://www.clever.cloud/developers/doc/deploy/applications/docker/) · [Clever Cloud MySQL variables](https://www.clever.cloud/developers/doc/manage/environment-variables/reference#mysql)
+
+Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://<station-domain>`, `SESSION_SECURE_COOKIE=true`, `SESSION_DRIVER=database`, `CACHE_STORE=database`, `LOG_CHANNEL=stderr`, and the environment’s `APP_KEY` in the host settings. Supply `DB_CONNECTION=mysql` and `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` from the selected MySQL service. Keep the existing key when moving encrypted data for the same installation.
+
+Rehearse any database import and pending migrations separately against a staging database. The image build and startup leave migrations to the operator. After a future deploy, verify HTTPS responses for `/manifest.webmanifest`, `/service-worker.js`, `/pwa/icon-192.png`, `/pwa/icon-512.png`, and `/pwa/offline.html`. Check that the login form and Vite assets use HTTPS, then repeat the PWA browser checks. When changing precached icons or the offline page, increment the worker cache version to replace the prior files.
 
 ## XAMPP setup for the existing project
 
