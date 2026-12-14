@@ -17,15 +17,24 @@ class ShiftController extends Controller
 {
     public function index()
     {
-        $shifts = Shift::with('deposits')->latest('id')->limit(30)->get();
+        $openShifts = Shift::open()->latest('id')->paginate(10, pageName: 'open_shifts_page')
+            ->withQueryString()->fragment('shift-open-heading');
+        $closedShifts = Shift::where('status', 'closed')->withCount('deposits')->latest('id')
+            ->paginate(10, pageName: 'closed_shifts_page')->withQueryString()->fragment('shift-closed-heading');
+        $shiftIds = array_merge($openShifts->modelKeys(), $closedShifts->modelKeys());
+        $deposits = $closedShifts->getCollection()->mapWithKeys(fn (Shift $shift) => [
+            $shift->id => $shift->deposits()->orderBy('id')
+                ->paginate(10, pageName: 'deposits_'.$shift->id.'_page', total: $shift->deposits_count)
+                ->withQueryString()->fragment('cash-deposits-'.$shift->id),
+        ]);
         $payments = Payment::query()->join('sales', 'payments.sale_id', '=', 'sales.id')
-            ->where('sales.status', 'completed')->whereIn('shift_id', $shifts->modelKeys())
+            ->where('sales.status', 'completed')->whereIn('shift_id', $shiftIds)
             ->selectRaw('shift_id, method, SUM(amount) AS total')->groupBy('shift_id', 'method')->get()->groupBy('shift_id');
 
-        $movements = DB::table('shift_cash_movements')->whereIn('shift_id', $shifts->modelKeys())
+        $movements = DB::table('shift_cash_movements')->whereIn('shift_id', $shiftIds)
             ->selectRaw('shift_id, SUM(amount) AS total')->groupBy('shift_id')->pluck('total', 'shift_id');
 
-        return view('station.shifts', compact('shifts', 'payments', 'movements'));
+        return view('station.shifts', compact('openShifts', 'closedShifts', 'deposits', 'payments', 'movements'));
     }
 
     public function open(Request $request, StationInventory $inventory)

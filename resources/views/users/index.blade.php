@@ -24,18 +24,19 @@
 </form>
 </details>
 <datalist id="shift-options"><option value="morning"><option value="evening"></datalist>
+@php($listOptions = request()->only(['q', 'page']))
 <section class="card station-reference-table">
-<div class="card-header station-section-heading">
-    <h2 class="h5 mb-0">Staff accounts</h2>
+<div class="card-header station-section-heading station-table-section-heading station-page-controls">
+    <h2 id="staff-accounts-heading" class="h5 mb-0">Staff accounts</h2>
     <form method="get" action="{{ route('users.index') }}" class="station-form-buttons">
         <input class="form-control form-control-sm" type="search" name="q" value="{{ $search }}" maxlength="100" aria-label="Search staff" placeholder="Search staff">
         <button class="btn btn-sm btn-outline-primary">Search</button>
         @if($search !== '')<a class="btn btn-sm btn-outline-primary" href="{{ route('users.index') }}">Clear</a>@endif
     </form>
 </div>
-<div class="table-responsive" tabindex="0" role="region" aria-label="Staff accounts">
+<div class="table-responsive station-scroll-table" tabindex="0" role="region" aria-labelledby="staff-accounts-heading">
 <table class="table align-middle station-staff-table">
-    <thead><tr><th>Employee ID</th><th>Name and email</th><th>Role</th><th>Assigned shift</th><th>Account status</th><th>Actions</th></tr></thead>
+    <thead><tr><th scope="col">Employee ID</th><th scope="col">Name and email</th><th scope="col">Role</th><th scope="col">Assigned shift</th><th scope="col">Account status</th><th scope="col">Actions</th></tr></thead>
     @php($shiftOptions = ['morning' => 'Morning', 'evening' => 'Evening', '' => 'Unassigned'])
     <tbody>@forelse($users as $user)
         @php($form = 'staff-access-'.$user->id)
@@ -50,7 +51,7 @@
                 @if($ownAccount)<span class="badge text-bg-light">Your account</span>@endif
                 <small class="d-block fw-normal">{{ $user->email }}</small>
                 @if($editing)
-                    <form method="post" action="{{ route('users.details.update', $user) }}" class="d-grid gap-2 mt-2 fw-normal">
+                    <form method="post" action="{{ route('users.details.update', ['user' => $user] + $listOptions) }}" class="d-grid gap-2 mt-2 fw-normal">
                         @csrf
                         @method('PATCH')
                         <label>Name <input class="form-control form-control-sm" name="name" value="{{ $errors->staffDetails->any() ? old('name') : $user->name }}" maxlength="255" required></label>
@@ -59,7 +60,7 @@
                         @error('email', 'staffDetails')<span class="small text-danger">{{ $message }}</span>@enderror
                         <div class="d-flex flex-wrap gap-2">
                             <button type="submit" class="btn btn-sm btn-primary">Update</button>
-                            <a class="btn btn-sm btn-outline-danger" href="{{ route('users.index') }}#staff-{{ $user->id }}">Cancel</a>
+                            <a class="btn btn-sm btn-outline-danger" href="{{ route('users.index', $listOptions) }}#staff-{{ $user->id }}">Cancel</a>
                         </div>
                     </form>
                 @endif
@@ -101,7 +102,7 @@
                         <button type="submit" class="btn btn-sm btn-outline-primary">Save access</button>
                     </form>
                     @unless($editing)
-                        <a class="btn btn-sm btn-outline-primary" href="{{ route('users.index', ['edit' => $user->id]) }}#staff-{{ $user->id }}">Edit</a>
+                        <a class="btn btn-sm btn-outline-primary" href="{{ route('users.index', ['edit' => $user->id] + $listOptions) }}#staff-{{ $user->id }}">Edit</a>
                     @endunless
                     @if($user->is_active && ! $ownAccount && ! $lastActiveAdmin)
                         <button class="btn btn-sm btn-outline-danger" type="button" aria-haspopup="dialog"
@@ -132,16 +133,24 @@
     @empty <tr><td class="station-empty" colspan="6">{{ $search === '' ? 'No staff accounts have been created.' : 'No staff accounts match your search.' }}</td></tr> @endforelse</tbody>
 </table>
 </div>
+{{ $users->onEachSide(1)->links('station.partials.pagination', ['label' => 'Staff accounts']) }}
 </section>
-<section class="card card-body mt-4">
-    <h2 class="h5">Role permissions</h2>
-    <div class="station-card-grid align-items-start">
-        @foreach($roles as $role)
-            <section class="py-2 border-bottom">
-                <h3 class="h6 mb-2">{{ $role->name }}</h3>
-                <p class="small mb-0">{{ $role->permissions->pluck('name')->sort()->map(fn ($permission) => str_replace('.', ' ', $permission))->join(' · ') ?: 'No permissions assigned' }}</p>
-            </section>
-        @endforeach
+<section class="card station-reference-table mt-4">
+    <div class="card-header"><h2 id="role-permissions-heading" class="h5 mb-0">Role permissions</h2></div>
+    <div class="table-responsive" tabindex="0" role="region" aria-labelledby="role-permissions-heading">
+        <table class="table align-middle">
+            <thead><tr><th scope="col">Role</th><th scope="col">Permissions</th></tr></thead>
+            <tbody>
+                @forelse($roles as $role)
+                    <tr>
+                        <th scope="row">{{ $role->name }}</th>
+                        <td class="small">{{ $role->permissions->pluck('name')->sort()->map(fn ($permission) => str_replace('.', ' ', $permission))->join(' · ') ?: 'No permissions assigned' }}</td>
+                    </tr>
+                @empty
+                    <tr><td class="station-empty" colspan="2">No roles configured.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
     </div>
 </section>
 @endsection

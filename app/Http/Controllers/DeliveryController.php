@@ -10,18 +10,19 @@ use Brick\Math\BigDecimal;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class DeliveryController extends Controller
 {
     public function index()
     {
-        $history = Delivery::with('tank')->latest('delivered_at')->latest('id');
+        $history = Delivery::with(['tank', 'approver'])->latest('delivered_at')->latest('id');
 
         return view('station.deliveries', [
             'tanks' => FuelTank::where('is_active', true)->get(),
             'latestDelivery' => (clone $history)->first(),
-            'deliveries' => $history->paginate(30),
+            'deliveries' => $history->paginate(10)->withQueryString(),
         ]);
     }
 
@@ -48,40 +49,60 @@ class DeliveryController extends Controller
             $delivery->save();
         });
 
-        return back()->with('success', 'Delivery recorded for supervisor review.');
+        return back()->with('success', 'Delivery recorded and awaiting manager review.');
     }
 
     public function post(Request $request, Delivery $delivery, StationInventory $inventory)
     {
         $data = $request->validate([
             'basis' => 'required|in:received,reject',
-            'notes' => 'required|string|max:500',
-            'received_liters' => 'nullable|'.DeliveryRequest::LITERS,
+            'notes' => 'required_if:basis,reject|nullable|string|max:500',
+            'received_liters' => 'exclude_unless:basis,received|nullable|'.DeliveryRequest::LITERS,
+        ], [
+            'notes.required_if' => 'Enter a rejection reason.',
         ]);
-        $inventory->transaction(function () use ($request, $delivery, $data, $inventory) {
-            $delivery->refresh();
+        $status = $data['basis'] === 'reject' ? 'rejected' : 'approved';
+        $inventory->transaction(function () use ($request, $delivery, $data, $status, $inventory) {
+            $delivery = Delivery::query()->lockForUpdate()->findOrFail($delivery->id);
             abort_unless($delivery->status === 'pending', 409, 'This delivery has already been reviewed.');
-            $delivery->fill(['approved_by' => $request->user()->id, 'approved_at' => now(), 'notes' => $data['notes']]);
-            if ($data['basis'] === 'reject') {
-                $delivery->status = 'rejected';
-                $delivery->save();
 
-                return;
+            $notes = $data['notes'] ?? null;
+            if (Delivery::reviewRemarksNeedVerification($status, $notes)) {
+                throw ValidationException::withMessages(['notes' => $status === 'rejected'
+                    ? 'Enter a reason that explains why the delivery was rejected.'
+                    : 'Approval remarks must agree with the approval decision.']);
             }
 
-            $received = $delivery->receivedLiters() ?? $data['received_liters'] ?? null;
-            if ($received === null || ! BigDecimal::of($received)->isPositive()) {
-                throw ValidationException::withMessages(['received_liters' => 'Enter the actual received liters before approving this delivery.']);
+            $reviewedAt = now();
+            if ($status === 'approved') {
+                $received = $delivery->receivedLiters() ?? $data['received_liters'] ?? null;
+                if ($received === null || ! BigDecimal::of($received)->isPositive()) {
+                    throw ValidationException::withMessages(['received_liters' => 'Enter the actual received liters before approving this delivery.']);
+                }
+                if ($delivery->posted_liters !== null || DB::table('inventory_entries')
+                    ->where('item_type', 'fuel')->where('item_id', $delivery->fuel_tank_id)
+                    ->where('kind', 'delivery')->where('reference', $delivery->delivery_no)->exists()) {
+                    throw ValidationException::withMessages(['delivery' => 'Stock has already been posted for this delivery. Verify its inventory record before reviewing it.']);
+                }
+
+                $qty = (string) BigDecimal::of($received)->toScale(2);
+                $inventory->change('fuel', $delivery->fuel_tank_id, $qty, 'delivery', $delivery->delivery_no, $inventory->shift(), $request->user()->id, $reviewedAt);
+                $delivery->measurement_details = ['received_liters' => $qty] + ($delivery->measurement_details ?? []);
+                $delivery->posted_liters = $qty;
+                $delivery->posting_basis = 'received';
             }
-            $qty = (string) BigDecimal::of($received)->toScale(2);
-            $inventory->change('fuel', $delivery->fuel_tank_id, $qty, 'delivery', $delivery->delivery_no, $inventory->shift());
-            $delivery->measurement_details = ['received_liters' => $qty] + ($delivery->measurement_details ?? []);
-            $delivery->posted_liters = $qty;
-            $delivery->posting_basis = 'received';
-            $delivery->status = 'approved';
-            $delivery->save();
+
+            $delivery->update([
+                'status' => $status,
+                'approved_by' => $request->user()->id,
+                'reviewed_by_name' => $request->user()->name,
+                'approved_at' => $reviewedAt,
+                'notes' => $notes,
+            ]);
         });
 
-        return back()->with('success', 'Delivery review saved.');
+        return back()->with('success', $status === 'approved'
+            ? 'Delivery approved. Actual received liters were added to inventory.'
+            : 'Delivery rejected.');
     }
 }

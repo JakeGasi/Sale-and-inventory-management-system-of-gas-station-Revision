@@ -26,7 +26,7 @@ Open `http://127.0.0.1:8000`. If dependencies and `public/build` are already pre
 
 The upgrade copies existing stock balances into the new ledger at migration time. Earlier stock history and previously posted delivery quantities cannot be reconstructed reliably from the current schema. Existing sales, users, dips, and deliveries stay in place. Verify the balance and any open legacy shift before staff resume posting. Inspect triggers on any imported database before switching it into use. The inspected `Gas_station` schema had no triggers or views. A different legacy schema had a fuel stock trigger on a different table.
 
-Use the role seeder above, which applies the documented permission matrix to the five managed roles. The default DatabaseSeeder creates demo accounts and other sample records. Run it only in a disposable demo database with `APP_ENV=demo` and explicit configuration for that database. Use Inventory to enter a clearly labeled sample chart for the teacher demo. For a new operational database, run `& $php artisan station:create-manager` from a trusted local console, then create individual accounts under Staff.
+Use the role seeder above to apply the documented permission matrix to the five managed roles. The default DatabaseSeeder in `demo` and `testing` environments also seeds roles and permissions. For a new operational database, run `& $php artisan station:create-manager` from a trusted local console, then create individual accounts under Staff.
 
 ## XAMPP backup and restore rehearsal
 
@@ -84,11 +84,13 @@ $env:DB_PASSWORD = ''
 & $php artisan config:clear
 & $php artisan migrate
 if ($LASTEXITCODE -ne 0) { throw 'Demo migration failed.' }
-& $php artisan db:seed
+& $php artisan db:seed --class=RolePermissionSeeder
+if ($LASTEXITCODE -ne 0) { throw 'Role setup failed.' }
+& $php artisan station:create-manager
 & $php artisan serve --host=127.0.0.1 --port=8001
 ```
 
-Open `http://127.0.0.1:8001`. The demo uses five sample accounts with emails `manager@seaoil.test`, `cashier@seaoil.test`, `crew@seaoil.test`, `head@seaoil.test`, and `operator@seaoil.test`. Their initial password is `password` in the disposable database. Use Inventory to enter a demo chart explicitly before demonstrating dipping or deliveries. The figures in the checklist assume matching demo prices and starting stock, so inspect and adjust those values first. The integration tests create their own exact fixtures.
+Open `http://127.0.0.1:8001` and sign in with the manager account you created. Add any staff accounts and inventory master records through the UI, then enter the demonstration transactions. Use Inventory to enter a clearly labeled chart for the demo before demonstrating dipping. The checklist assumes matching prices and starting stock. The integration tests create their own fixtures.
 
 ## Teacher-demo checklist
 

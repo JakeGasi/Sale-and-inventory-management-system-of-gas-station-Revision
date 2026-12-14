@@ -14,20 +14,28 @@ use Illuminate\Validation\ValidationException;
 
 class TankReadingController extends Controller
 {
-    public function index()
+    public function index(TankCalculator $calculator)
     {
+        $tanks = FuelTank::where('is_active', true)->withChartCoverage()->orderBy('code')->get();
+
         return view('tank-readings.index', [
-            'tanks' => FuelTank::where('is_active', true)->get(), 'shift' => Shift::current(),
-            'history' => DipReading::with('tank', 'recordedBy')->latest('recorded_at')->limit(40)->get(),
+            'tanks' => $tanks,
+            'chartProfiles' => $tanks->mapWithKeys(fn (FuelTank $tank) => [$tank->id => $tank->chartProfile()]),
+            'shift' => Shift::current(),
+            'history' => DipReading::with('tank', 'recordedBy')->latest('recorded_at')->latest('id')->paginate(10)->withQueryString(),
+            'demonstration' => $calculator->demonstration(),
         ]);
     }
 
     public function calculate(TankReadingRequest $request, TankCalculator $calculator, StationInventory $inventory)
     {
         $data = $request->validated();
-        $result = $inventory->transaction(fn () => $calculator->calculate(FuelTank::findOrFail($data['fuel_tank_id']), $data['readings']));
+        $result = $inventory->transaction(fn () => $calculator->preview(FuelTank::findOrFail($data['fuel_tank_id']), $data['readings']));
+        $response = back()->withFragment('tank-volume-calculation')->withInput()->with('tank_preview', $result);
 
-        return back()->withInput()->with('tank_preview', $result)->with('success', 'Calculated physical stock: '.$result['liters'].' L.');
+        return isset($result['error'])
+            ? $response->withErrors(['readings' => $result['error']])
+            : $response->with('success', 'Calculated physical stock: '.$result['liters'].' L.');
     }
 
     public function store(TankReadingRequest $request, TankCalculator $calculator, StationInventory $inventory)

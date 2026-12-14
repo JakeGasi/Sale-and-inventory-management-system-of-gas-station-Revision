@@ -66,5 +66,5 @@
         </td></tr>
     @empty <tr><td colspan="7">No variances recorded.</td></tr> @endforelse</tbody>
 </table></div>
-{{ $variances->links('pagination::bootstrap-5') }}
+{{ $variances->onEachSide(1)->links('station.partials.pagination', ['label' => 'Variance reviews']) }}
 @endsection

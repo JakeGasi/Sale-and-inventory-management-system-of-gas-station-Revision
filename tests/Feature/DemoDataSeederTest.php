@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\Shift;
 use App\Models\User;
+use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\DemoDataSeeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -24,6 +25,39 @@ class DemoDataSeederTest extends TestCase
             throw new RuntimeException('Demo data tests require an in-memory database.');
         }
         $this->artisan('migrate')->assertSuccessful();
+    }
+
+    public function test_default_seeding_supports_manual_entry_into_an_empty_station(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('fuel_tanks', 0);
+        $this->assertDatabaseCount('lubricant_products', 0);
+        $this->assertDatabaseCount('tank_charts', 0);
+        $this->assertDatabaseCount('inventory_entries', 0);
+
+        $manager = User::factory()->create(['is_active' => true])->assignRole('Immediate Manager');
+        $this->actingAs($manager);
+
+        $this->get(route('dashboard'))->assertOk()
+            ->assertViewHas('salesSummary', fn ($summary) => $summary['count'] === 0 && (float) $summary['total'] === 0.0)
+            ->assertSee('No deliveries recorded.');
+        $this->get(route('sales.index'))->assertOk()
+            ->assertSee('No completed sales in the selected period.');
+        $this->get(route('reports.index'))->assertOk()
+            ->assertSee('₱0.00')
+            ->assertSee('No completed sales in this period.')
+            ->assertDontSee('class="station-report-trend"', false)
+            ->assertSee('No inventory items are configured.')
+            ->assertSee('No transactions in this period.');
+        $this->get(route('pos.index'))->assertOk()
+            ->assertSee('Open a shift to post sales.')
+            ->assertSee('Add fuel or lubricant to start.');
+        $this->get(route('shift.index'))->assertOk()->assertSee('No active shifts.');
+        $this->get(route('delivery.index'))->assertOk()->assertSee('No deliveries recorded.');
+        $this->get(route('tank.readings'))->assertOk()->assertSee('No tank readings recorded.');
+        $this->get(route('lubricants.index'))->assertOk()->assertSee('No closing counts recorded.');
+        $this->get(route('variance.index'))->assertOk()->assertSee('No variances recorded.');
     }
 
     public function test_demo_seeding_is_repeatable_and_reconciles_stock_payments_and_shifts(): void
@@ -117,6 +151,9 @@ class DemoDataSeederTest extends TestCase
         $this->actingAs($manager)->get(route('dashboard'))->assertOk()
             ->assertSee('Low-stock lubricants')->assertSee('DEMO-DLV-02-3');
         $this->get(route('sales.index', ['period' => 'last7']))->assertOk()
+            ->assertSee('Showing 1–10 of 12 records')->assertDontSee('DEMO-OR-01-001');
+        $this->get(route('sales.index', ['period' => 'last7', 'page' => 2]))->assertOk()
+            ->assertSee('Showing 11–12 of 12 records')
             ->assertSee('DEMO-OR-01-001')->assertDontSee('Manila')->assertDontSee('Asia');
     }
 

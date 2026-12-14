@@ -1,5 +1,6 @@
 @extends('layouts.station')
 @section('title', 'Lubricant reconciliation')
+@section('station-page-class', 'station-header-static')
 @section('content')
 @if($shift)
     <p>Active shift <strong>{{ $shift->shift_code }}</strong>. Record the physical count after final POS sales for each product.</p>
@@ -30,7 +31,9 @@
     <p>No shift is open.</p>
 @endif
 
-<h2 id="lubricant-history-heading" class="h5">Count history</h2>
+<div class="station-section-heading mb-2">
+    <h2 id="lubricant-history-heading" class="h5 mb-0">Count history</h2>
+</div>
 <div class="table-responsive" tabindex="0" role="region" aria-labelledby="lubricant-history-heading">
     <table class="table">
         <thead>
@@ -40,7 +43,7 @@
                 <th scope="col">POS sales (packages)</th>
                 <th scope="col">Expected packages</th>
                 <th scope="col">Physical packages</th>
-                <th scope="col">Status</th>
+                <th scope="col" class="station-count-status">Status</th>
                 <th scope="col">Explanation</th>
             </tr>
         </thead>
@@ -55,14 +58,14 @@
                     <td>{{ $count->pos_quantity }}</td>
                     <td>{{ $count->expected }}</td>
                     <td>{{ $count->physical }}</td>
-                    <td>
+                    <td class="station-count-status">
                         @if((int) $count->expected !== (int) $count->physical)
                             <span class="badge text-bg-danger">Mismatch</span>
                         @else
                             Matched
                         @endif
                     </td>
-                    <td>{{ $count->notes }}</td>
+                    <td>{{ filled($count->notes) ? $count->notes : '—' }}</td>
                 </tr>
             @empty
                 <tr><td colspan="7">No closing counts recorded.</td></tr>
@@ -70,6 +73,6 @@
         </tbody>
     </table>
 </div>
-{{ $counts->links('pagination::bootstrap-5') }}
+{{ $counts->onEachSide(1)->links('station.partials.pagination', ['label' => 'Lubricant count history']) }}
 
 @endsection

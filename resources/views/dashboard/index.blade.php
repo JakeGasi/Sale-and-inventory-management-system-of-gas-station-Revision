@@ -116,25 +116,43 @@
         <h2 class="h5 mb-2" id="low-stock-lubricants-heading">
             Low-stock lubricants <span @class(['badge station-dashboard-badge', $lowStockLubricants->isEmpty() ? 'station-status-good' : 'station-status-warning'])>{{ $lowStockLubricants->count() }}</span>
         </h2>
-        <ul class="mb-0 text-break">
-            @forelse($lowStockLubricants as $product)
-                <li>{{ $product->name }} ({{ $product->pack_size }}) · {{ $product->current_stock }} packages · reorder at {{ $product->low_stock_threshold }}</li>
-            @empty
-                <li>No active lubricant items need reordering.</li>
-            @endforelse
-        </ul>
+        <div class="table-responsive" tabindex="0" role="region" aria-labelledby="low-stock-lubricants-heading">
+            <table class="table table-sm">
+                <thead><tr><th scope="col">Product</th><th scope="col" class="station-number">Stock (packages)</th><th scope="col" class="station-number">Reorder at</th></tr></thead>
+                <tbody>
+                    @forelse($lowStockLubricants as $product)
+                        <tr>
+                            <th scope="row">{{ $product->name }} ({{ $product->pack_size }})</th>
+                            <td class="station-number">{{ $product->current_stock }}</td>
+                            <td class="station-number">{{ $product->low_stock_threshold }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="3">No active lubricant items need reordering.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
     </section>
     <section class="card card-body" aria-labelledby="delivery-variances-heading">
         <h2 class="h5 mb-2" id="delivery-variances-heading">
             Delivery variances awaiting review <span @class(['badge station-dashboard-badge', $deliveryCount ? 'station-status-warning' : 'station-status-good'])>{{ $deliveryCount }}</span>
         </h2>
-        <ul class="mb-0 text-break">
-            @forelse($deliveries as $delivery)
-                <li>{{ $delivery->delivery_no }} · {{ $delivery->tank?->name }} · {{ sprintf('%+.2f', $delivery->variance_liters) }} L</li>
-            @empty
-                <li>No pending delivery variances.</li>
-            @endforelse
-        </ul>
+        <div class="table-responsive" tabindex="0" role="region" aria-labelledby="delivery-variances-heading">
+            <table class="table table-sm">
+                <thead><tr><th scope="col">Reference</th><th scope="col">Tank</th><th scope="col" class="station-number">Variance (L)</th></tr></thead>
+                <tbody>
+                    @forelse($deliveries as $delivery)
+                        <tr>
+                            <th scope="row">{{ $delivery->delivery_no }}</th>
+                            <td>{{ $delivery->tank?->name }}</td>
+                            <td class="station-number">{{ sprintf('%+.2f', $delivery->variance_liters) }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="3">No pending delivery variances.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
         @can('inventory.view')<a class="btn btn-sm btn-outline-primary mt-2 align-self-start" href="{{ route('delivery.index') }}">Review deliveries</a>@endcan
     </section>
 </div>

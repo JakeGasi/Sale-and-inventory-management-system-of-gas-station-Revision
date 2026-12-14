@@ -44,5 +44,5 @@
         @empty <tr><td colspan="5">No audit events match these filters.</td></tr> @endforelse</tbody>
     </table>
 </div>
-{{ $logs->links('pagination::bootstrap-5') }}
+{{ $logs->onEachSide(1)->links('station.partials.pagination', ['label' => 'Audit events']) }}
 @endsection

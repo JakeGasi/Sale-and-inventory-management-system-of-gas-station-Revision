@@ -6,7 +6,7 @@
 @else
     <p class="station-pos-shift d-flex flex-wrap align-items-center gap-2"><strong>Shift {{ $shift->shift_code }}</strong><span class="badge text-bg-success">Open</span><a class="ms-auto" href="{{ route('shift.index') }}">View shift</a></p>
 @endif
-<div class="station-pos-jump no-print d-lg-none mb-3">
+<div class="station-pos-jump station-page-controls no-print d-lg-none mb-3">
     <a class="btn btn-outline-primary w-100 gap-2" href="#pos-current-sale">
         Go to cart and checkout <span class="badge text-bg-light" data-cart-jump-total hidden></span>
     </a>

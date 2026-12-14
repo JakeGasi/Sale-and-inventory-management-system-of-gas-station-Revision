@@ -1,6 +1,91 @@
 import 'bootstrap/js/dist/offcanvas';
 import { clearCompletedPosDraft, initializePosCart } from './pos-cart';
 
+const tankReadingForm = document.querySelector('[data-tank-readings]');
+const tankPreview = document.querySelector('[data-tank-preview]');
+if (tankReadingForm && tankPreview?.querySelector('[data-tank-combined]')) {
+    const tank = tankReadingForm.elements.fuel_tank_id;
+    const dips = [...tankReadingForm.querySelectorAll('[data-tank-dip]')];
+    const combined = tankPreview.querySelector('[data-tank-combined]');
+    const methodLabel = tankPreview.querySelector('[data-tank-method]');
+    const reference = tankPreview.querySelector('[data-tank-reference]');
+    const exactRule = tankPreview.querySelector('[data-tank-exact]');
+    const interpolationRule = tankPreview.querySelector('[data-tank-interpolation]');
+    const result = tankPreview.querySelector('[data-tank-conversion-result]');
+    const millimeters = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const updateCombinedDip = () => {
+        const chart = tank.selectedOptions[0]?.dataset;
+        const mean = chart?.method === 'mean';
+        const interpolate = chart?.interpolate === '1';
+        methodLabel.textContent = mean ? 'Arithmetic mean' : 'Median';
+        reference.textContent = chart?.chartReference ?? '';
+        exactRule.hidden = interpolate;
+        interpolationRule.hidden = !interpolate;
+        combined.textContent = '—';
+
+        if (dips.every(dip => dip.validity.valid && /^\d+$/.test(dip.value))) {
+            const values = dips.map(dip => dip.valueAsNumber).sort((left, right) => left - right);
+            const depth = mean ? values.reduce((total, value) => total + value, 0) / values.length : values[1];
+            combined.textContent = millimeters.format(depth) + ' mm';
+        }
+    };
+
+    const clearVolumePreview = () => {
+        result.hidden = true;
+        updateCombinedDip();
+    };
+    tank.addEventListener('change', clearVolumePreview);
+    dips.forEach(dip => dip.addEventListener('input', clearVolumePreview));
+    updateCombinedDip();
+}
+
+const stationHeader = document.querySelector('body:not(.station-header-static) .station-header');
+if (stationHeader && typeof ResizeObserver === 'function') {
+    const measure = new Map();
+    const observer = new ResizeObserver(entries => entries.forEach(({ target }) => measure.get(target)()));
+    const observeHeight = (element, scope, property) => {
+        const update = () => scope.style.setProperty(property, `${element.getBoundingClientRect().height}px`);
+        measure.set(element, update);
+        update();
+        observer.observe(element, { box: 'border-box' });
+    };
+
+    const root = document.documentElement;
+    observeHeight(stationHeader, root, '--station-header-height');
+    const pageControls = document.querySelector('.station-page-controls');
+    if (pageControls) observeHeight(pageControls, root, '--station-page-controls-height');
+    document.querySelectorAll('.station-scroll-table').forEach(region => {
+        observeHeight(region.querySelector('thead'), region, '--station-table-heading-height');
+    });
+    document.querySelectorAll('.station-shift-header').forEach(header => {
+        observeHeight(header, header.parentElement, '--station-shift-header-height');
+    });
+}
+
+document.querySelectorAll('[data-record-details]').forEach(button => {
+    const row = document.getElementById(button.getAttribute('aria-controls'));
+    const setExpanded = (expanded) => {
+        button.setAttribute('aria-expanded', String(expanded));
+        row.hidden = !expanded;
+    };
+    setExpanded(button.getAttribute('aria-expanded') === 'true');
+    button.hidden = false;
+    button.addEventListener('click', () => setExpanded(row.hidden));
+});
+
+const inventoryGrades = document.getElementById('inventory-grades');
+if (inventoryGrades) {
+    const gradeLink = document.querySelector('a[href="#inventory-grades"]');
+    const openGrades = () => { inventoryGrades.open = true; };
+    gradeLink.addEventListener('click', openGrades);
+    const openGradeFragment = () => {
+        if (location.hash === gradeLink.hash) openGrades();
+    };
+    window.addEventListener('hashchange', openGradeFragment);
+    openGradeFragment();
+}
+
 const sidebar = document.getElementById('station-sidebar');
 const menu = document.querySelector('[data-bs-target="#station-sidebar"][data-bs-toggle="offcanvas"]');
 if (sidebar && menu) {
@@ -127,6 +212,57 @@ if (deliveryEntry) {
     });
     toggle.hidden = false;
 }
+
+document.querySelectorAll('[data-delivery-review]').forEach((review) => {
+    const dialog = review.querySelector('dialog');
+    if (typeof dialog.showModal !== 'function') return;
+
+    const buttons = review.querySelector('[data-review-buttons]');
+    const fallback = review.querySelector('[data-review-fallback]');
+    const form = fallback.querySelector('form');
+    const decision = form.elements.basis;
+    const received = form.elements.received_liters;
+    const notes = form.elements.notes;
+    const cancel = form.querySelector('[data-review-cancel]');
+    const submit = form.querySelector('[data-review-submit]');
+    const savedDecision = decision.value;
+    let opener;
+
+    dialog.querySelector('.station-payment-body').append(form);
+    form.querySelector('[data-review-picker]').hidden = true;
+    fallback.hidden = true;
+    cancel.hidden = false;
+    buttons.hidden = false;
+
+    const openReview = (button) => {
+        opener = button;
+        if (decision.value !== button.dataset.reviewDecision) notes.value = '';
+        decision.value = button.dataset.reviewDecision;
+        const rejecting = decision.value === 'reject';
+        dialog.querySelector('[data-review-title]').textContent = rejecting ? 'Reject delivery' : 'Approve delivery';
+        dialog.querySelector('[data-review-approve-copy]').hidden = rejecting;
+        dialog.querySelector('[data-review-reject-copy]').hidden = !rejecting;
+        form.querySelector('[data-review-notes-label]').textContent = rejecting ? 'Rejection reason' : 'Approval remarks (optional)';
+        notes.required = rejecting;
+        if (received) {
+            form.querySelector('[data-review-liters]').hidden = rejecting;
+            received.disabled = rejecting;
+            received.required = !rejecting;
+        }
+        submit.textContent = rejecting ? 'Confirm rejection' : 'Confirm approval';
+        submit.classList.toggle('btn-danger', rejecting);
+        submit.classList.toggle('btn-warning', !rejecting);
+        dialog.showModal();
+        (rejecting ? notes : received || cancel).focus();
+    };
+
+    const decisionButtons = [...buttons.querySelectorAll('[data-review-decision]')];
+    decisionButtons.forEach(button => button.addEventListener('click', () => openReview(button)));
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => opener.focus());
+    const previousOpener = decisionButtons.find(button => button.dataset.reviewDecision === savedDecision);
+    if (previousOpener) openReview(previousOpener);
+});
 
 const report = document.querySelector('[data-report-period]');
 if (report) {

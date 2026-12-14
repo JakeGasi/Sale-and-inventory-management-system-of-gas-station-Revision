@@ -57,7 +57,7 @@ class SalesController extends Controller
         $summary = DB::transaction(fn () => [
             ...$report->totals($sales),
             'trendTotals' => $report->bucketTotals($sales, $buckets),
-            'transactions' => $sales->with('cashier')->latest('created_at')->latest('id')->paginate(30)->withQueryString(),
+            'transactions' => $sales->with('cashier')->latest('created_at')->latest('id')->paginate(10)->withQueryString(),
         ]);
         $summary['average'] = $summary['count'] ? (string) BigDecimal::of($summary['total'])
             ->dividedBy($summary['count'], 2, RoundingMode::HalfUp) : '0.00';

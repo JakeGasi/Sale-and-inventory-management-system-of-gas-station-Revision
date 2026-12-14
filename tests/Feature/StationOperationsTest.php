@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Delivery;
 use App\Models\DipReading;
+use App\Models\FuelProduct;
 use App\Models\FuelTank;
 use App\Models\LubricantProduct;
 use App\Models\Sale;
@@ -43,6 +45,125 @@ class StationOperationsTest extends TestCase
     {
         parent::setUp();
         $this->seed(RolePermissionSeeder::class);
+    }
+
+    public function test_staff_and_audit_pagination_apply_filters_before_selecting_rows(): void
+    {
+        $manager = User::factory()->create(['is_active' => true, 'name' => 'Pagination Manager'])->assignRole('Immediate Manager');
+        $this->actingAs($manager);
+
+        $staffIds = [];
+        for ($number = 1; $number <= 12; $number++) {
+            $staffIds[] = User::factory()->create(['name' => sprintf('Clerk %% %02d', $number)])->id;
+        }
+        User::factory()->create(['name' => 'Clerk Extra']);
+
+        $staff = $this->get(route('users.index', ['q' => 'CLERK %']))->assertOk()
+            ->assertSee('Showing 1–10 of 12 records');
+        $this->assertSame(array_slice($staffIds, 0, 10), $staff->viewData('users')->modelKeys());
+        $this->assertSame(14, $staff->viewData('staffSummary')['Total staff']);
+        $staffNext = $staff->viewData('users')->nextPageUrl();
+        $staff->assertSee($staffNext);
+        $staffPageTwo = $this->get($staffNext)->assertOk()->assertSee('Showing 11–12 of 12 records');
+        $this->assertSame('CLERK %', $staffPageTwo->viewData('search'));
+        $this->assertSame(array_slice($staffIds, 10), $staffPageTwo->viewData('users')->modelKeys());
+        $staffPageTwo->assertSee(route('users.index', ['edit' => $staffIds[10], 'q' => 'CLERK %', 'page' => 2]).'#staff-'.$staffIds[10]);
+        $this->get(route('users.index', ['q' => 'Unknown member']))->assertOk()
+            ->assertSee('No staff accounts match your search.')->assertSee('Showing 0 of 0 records')
+            ->assertDontSee('Staff accounts pagination');
+
+        $entry = [
+            'user_id' => $manager->id, 'action' => 'pagination_reviewed', 'model_type' => 'stock_count',
+            'model_id' => 77, 'created_at' => '2026-12-03 00:00:00',
+        ];
+        $auditIds = [];
+        foreach ($staffIds as $staffId) {
+            $auditIds[] = DB::table('audit_logs')->insertGetId($entry + ['new_values' => json_encode(['staff_id' => $staffId])]);
+        }
+        DB::table('audit_logs')->insert(array_replace($entry, ['model_id' => 78]));
+        $filters = ['actor' => 'Pagination Manager', 'action' => $entry['action'], 'record' => 77];
+        $audit = $this->get(route('audit.index', $filters))->assertOk()->assertSee('Showing 1–10 of 12 records');
+        $auditNext = $audit->viewData('logs')->nextPageUrl();
+        $audit->assertSee($auditNext);
+        $auditPageTwo = $this->get($auditNext)->assertOk()->assertSee('Showing 11–12 of 12 records');
+        $this->assertEquals($filters, $auditPageTwo->viewData('filters'));
+        $this->assertSame(array_slice(array_reverse($auditIds), 10), $auditPageTwo->viewData('logs')->modelKeys());
+    }
+
+    public function test_sales_and_report_pagination_preserve_full_totals_and_print_rows(): void
+    {
+        $manager = User::factory()->create(['is_active' => true])->assignRole('Immediate Manager');
+        $shift = DB::table('shifts')->insertGetId([
+            'shift_code' => 'PAGINATION-SALES', 'shift_date' => '2026-12-03', 'slot' => 'morning', 'opened_by' => $manager->id,
+        ]);
+        $sale = ['shift_id' => $shift, 'cashier_id' => $manager->id, 'total' => 50, 'created_at' => '2026-12-03 01:00:00'];
+        $saleIds = [];
+        for ($number = 1; $number <= 12; $number++) {
+            $saleId = DB::table('sales')->insertGetId($sale + ['receipt_no' => 'PAGINATION-'.$number]);
+            DB::table('payments')->insert(['sale_id' => $saleId, 'method' => 'cash', 'amount' => 50]);
+            $saleIds[] = $saleId;
+        }
+        DB::table('sales')->insert(array_replace($sale, ['receipt_no' => 'PAGINATION-OUTSIDE', 'created_at' => '2026-12-04 01:00:00']));
+
+        $this->actingAs($manager);
+        $date = ['date' => '2026-12-03'];
+        foreach (['sales.index' => ['date', 'transactions'], 'reports.index' => ['daily', 'recent']] as $route => [$period, $rows]) {
+            $first = $this->get(route($route, ['period' => $period] + $date))->assertOk()
+                ->assertSee('Showing 1–10 of 12 records');
+            $this->assertSame(array_slice(array_reverse($saleIds), 0, 10), $first->viewData($rows)->modelKeys());
+            $next = $first->viewData($rows)->nextPageUrl();
+            $first->assertSee($next);
+            $second = $this->get($next)->assertOk()->assertSee('Showing 11–12 of 12 records')->assertDontSee('PAGINATION-OUTSIDE');
+            $this->assertSame(array_slice(array_reverse($saleIds), 10), $second->viewData($rows)->modelKeys());
+            $this->assertSame($date['date'], $second->viewData('date'));
+            $this->assertSame($period, $second->viewData('period'));
+            $this->assertSame(12, $second->viewData('count'));
+            $this->assertEquals(600, $second->viewData('total'));
+            $this->assertEquals(600, $second->viewData('payments')['cash']);
+        }
+
+        $print = $this->get(route('reports.index', ['period' => 'daily', 'print' => 1, 'page' => 2] + $date))
+            ->assertOk()->assertDontSee('Report transactions pagination');
+        $this->assertSame(array_reverse($saleIds), $print->viewData('recent')->modelKeys());
+        $this->assertEquals(600, $print->viewData('total'));
+    }
+
+    public function test_shift_and_deposit_pages_are_independent(): void
+    {
+        $manager = User::factory()->create(['is_active' => true])->assignRole('Immediate Manager');
+        $open = DB::table('shifts')->insertGetId([
+            'shift_code' => 'PAGINATION-OPEN', 'shift_date' => '2026-12-03', 'slot' => 'morning', 'opened_by' => $manager->id,
+        ]);
+        $closedIds = [];
+        for ($day = 1; $day <= 12; $day++) {
+            $closedIds[] = DB::table('shifts')->insertGetId([
+                'shift_code' => 'PAGINATION-CLOSED-'.$day, 'shift_date' => sprintf('2026-11-%02d', $day),
+                'slot' => 'evening', 'status' => 'closed', 'opened_by' => $manager->id,
+            ]);
+        }
+        $shiftId = $closedIds[0];
+        $depositIds = [];
+        for ($number = 1; $number <= 12; $number++) {
+            $depositIds[] = DB::table('cash_deposits')->insertGetId([
+                'shift_id' => $shiftId, 'bank_name' => 'Demo Bank', 'reference_no' => 'DEPOSIT-'.$number,
+                'amount' => 50, 'deposited_at' => '2026-11-02 00:00:00', 'deposited_by' => $manager->id,
+            ]);
+        }
+
+        $this->actingAs($manager);
+        $first = $this->get(route('shift.index', ['open_shifts_page' => 1]))->assertOk()
+            ->assertSee('Showing 1–10 of 12 records');
+        $next = $first->viewData('closedShifts')->nextPageUrl();
+        $first->assertSee($next);
+        $second = $this->get($next)->assertOk()->assertSee('Showing 11–12 of 12 records');
+        $this->assertSame([$open], $second->viewData('openShifts')->modelKeys());
+        $this->assertSame(array_slice(array_reverse($closedIds), 10), $second->viewData('closedShifts')->modelKeys());
+        $depositsNext = $second->viewData('deposits')[$shiftId]->nextPageUrl();
+        $second->assertSee($depositsNext);
+        $depositPage = $this->get($depositsNext)->assertOk()->assertSee('DEPOSIT-12');
+        $this->assertSame(2, $depositPage->viewData('closedShifts')->currentPage());
+        $this->assertSame([$open], $depositPage->viewData('openShifts')->modelKeys());
+        $this->assertSame(array_slice($depositIds, 10), $depositPage->viewData('deposits')[$shiftId]->modelKeys());
     }
 
     public function test_sales_module_matches_reports_and_respects_receipt_access(): void
@@ -298,6 +419,56 @@ class StationOperationsTest extends TestCase
             'action' => 'reopened', 'reason' => 'Further supporting evidence',
         ])->assertSessionHasNoErrors();
         $this->get(route('variance.index'))->assertOk()->assertSee('Reopened');
+    }
+
+    public function test_tank_previews_show_blocked_combined_dips_and_isolate_the_defense_example(): void
+    {
+        $manager = User::factory()->create(['is_active' => true])->assignRole('Immediate Manager');
+        $operator = User::factory()->create(['is_active' => true])->assignRole('Operator');
+        FuelTank::create(['code' => 'T-01', 'name' => 'Extreme 91', 'product_type' => 'gasoline', 'capacity_liters' => '500.00']);
+        $tank = FuelTank::create([
+            'code' => 'T-04', 'name' => 'Exceed Diesel', 'product_type' => 'diesel',
+            'capacity_liters' => '2000.00', 'current_liters' => '600.00',
+        ]);
+        $this->actingAs($manager)->post(route('shift.open'), ['slot' => 'morning', 'opening_cash' => '0'])->assertSessionHasNoErrors();
+        $this->post(route('inventory.chart', $tank), [
+            'reference' => 'Demo-T04-Chart', 'method' => 'mean', 'interpolate' => 0, 'confirmed' => 1,
+            'points' => "0,0\n100,50\n200,100\n300,150",
+        ])->assertSessionHasNoErrors();
+        $savedChart = $tank->fresh()->calibration;
+        $reading = ['fuel_tank_id' => $tank->id, 'reading_type' => 'opening', 'readings' => [100, 200, 100]];
+
+        $this->get(route('inventory.index'))->assertOk()
+            ->assertSee('Saved chart coverage for T-04')->assertSee('0–300 mm')
+            ->assertSee('The chart maps up to 150.00 L for a 2,000.00 L tank.')
+            ->assertSee('Needs a chart')->assertSee('mm,liters');
+        $this->get(route('tank.readings'))->assertOk()
+            ->assertSee('Physical dip 1 (mm)')->assertSee('The combined dip must match a depth listed on the saved chart.')
+            ->assertSee('Conversion simulation')->assertSee('66.67 L');
+
+        $this->from(route('tank.readings'))->post(route('tank.calculate'), $reading)
+            ->assertRedirect(route('tank.readings').'#tank-volume-calculation')
+            ->assertSessionHasErrors('readings')
+            ->assertSessionHas('tank_preview.combined_mm', '400/3');
+        $this->get(route('tank.readings'))->assertOk()
+            ->assertSeeInOrder(['Combined dip before conversion', '133.33 mm', 'Exact points only.', 'requires unapproved interpolation.'])
+            ->assertDontSee('Preview volume');
+        $this->post(route('tank.readings.store'), $reading)->assertSessionHasErrors('readings');
+
+        $this->post(route('tank.calculate'), array_replace($reading, ['readings' => [100, 100, 100]]))
+            ->assertSessionHasNoErrors()->assertSessionHas('tank_preview.liters', '50.00');
+        $this->actingAs($operator)->get(route('tank.readings'))->assertOk()
+            ->assertSee('Conversion simulation')->assertDontSee('Save physical reading');
+        $this->post(route('tank.calculate'), $reading)->assertForbidden();
+
+        $this->assertDatabaseCount('dip_readings', 0);
+        $this->assertDatabaseCount('variances', 0);
+        $this->assertDatabaseCount('inventory_entries', 0);
+        $this->assertDatabaseCount('deliveries', 0);
+        $this->assertDatabaseCount('tank_charts', 4);
+        $this->assertSame($savedChart, $tank->fresh()->calibration);
+        $this->assertSame('600.00', $tank->fresh()->current_liters);
+        $this->assertSame('2000.00', $tank->fresh()->capacity_liters);
     }
 
     public function test_station_workflow_reconciles_sales_stock_and_cash(): void
@@ -562,6 +733,176 @@ class StationOperationsTest extends TestCase
         $this->assertSame('48.50', $delivery->computed_liters);
         $this->assertSame($historical['pre'], $delivery->measurement_details['pre']);
         $this->assertSame('146.75', $tank->fresh()->current_liters);
+    }
+
+    public function test_delivery_reviews_require_permission_and_store_the_decision_reviewer_and_audit(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 02:15:30', 'UTC'));
+        $manager = User::factory()->create(['name' => 'Review Manager', 'is_active' => true])->assignRole('Immediate Manager');
+        $stationHead = User::factory()->create(['name' => 'Review Station Head', 'is_active' => true])->assignRole('Station Head');
+        $cashier = User::factory()->create(['is_active' => true])->assignRole('Cashier');
+        $tank = FuelTank::create([
+            'code' => 'REVIEW', 'name' => 'Extreme91', 'product_type' => 'gasoline',
+            'capacity_liters' => '150', 'current_liters' => '100', 'price_per_liter' => '53',
+        ]);
+        $index = route('delivery.index');
+        $this->actingAs($stationHead)->post(route('shift.open'), ['slot' => 'morning', 'opening_cash' => 0])->assertSessionHasNoErrors();
+        $input = [
+            'fuel_tank_id' => $tank->id, 'supplier' => 'Review supplier', 'invoice_liters' => '50',
+            'received_liters' => '25', 'delivered_at' => now(config('app.station_timezone'))->format('Y-m-d\TH:i'),
+        ];
+        foreach (['TO-APPROVE', 'TO-REJECT'] as $reference) {
+            $this->post(route('delivery.store'), $input + ['delivery_no' => $reference])->assertSessionHasNoErrors();
+        }
+        $approved = Delivery::where('delivery_no', 'TO-APPROVE')->sole();
+        $rejected = Delivery::where('delivery_no', 'TO-REJECT')->sole();
+        $approve = route('delivery.post', $approved);
+        $reject = route('delivery.post', $rejected);
+        $this->assertSame('100.00', $tank->fresh()->current_liters);
+        $this->get($index)->assertOk()
+            ->assertSeeInOrder(['Review Status', 'Reviewed By', 'Reviewed At', 'Remarks', 'Actions'])
+            ->assertSee('Awaiting manager review.')->assertSee('text-bg-warning">Pending', false)
+            ->assertSee('aria-controls="delivery-review-'.$approved->id.'"', false);
+
+        $this->actingAs($cashier)->get($index)->assertOk()->assertDontSee('data-review-decision', false);
+        $this->post($approve, ['basis' => 'received'])->assertForbidden();
+        $this->post($reject, ['basis' => 'reject', 'notes' => 'Seal was broken.'])->assertForbidden();
+        $this->actingAs($manager)->from($index)->post($reject, ['basis' => 'reject', 'notes' => '  '])->assertSessionHasErrors('notes');
+        $rejection = ['basis' => 'reject', '_review_delivery' => (string) $rejected->id];
+        foreach (['APPROVED!', 'This delivery was already approved by the manager.', 'Reject'] as $invalid) {
+            $this->from($index)->post($reject, $rejection + ['notes' => $invalid])->assertSessionHasErrors('notes');
+            $this->get($index)->assertOk()->assertSee('Enter a reason that explains why the delivery was rejected.');
+        }
+        $this->post($approve, ['basis' => 'received', 'notes' => 'Delivery rejected due to damaged seals.'])
+            ->assertSessionHasErrors('notes');
+        $this->post($approve, ['basis' => 'received', 'notes' => 'Approval denied.'])->assertSessionHasErrors('notes');
+        $this->assertSame('pending', $rejected->fresh()->status);
+        $this->assertDatabaseMissing('inventory_entries', ['kind' => 'delivery']);
+
+        $reason = 'Seal was broken on arrival. The supplier had approved the invoice.';
+        $this->post($reject, $rejection + ['notes' => $reason])->assertSessionHasNoErrors()->assertSessionHas('success', 'Delivery rejected.');
+        $this->assertSame('100.00', $tank->fresh()->current_liters);
+        $this->assertNull($rejected->fresh()->posted_liters);
+        $this->actingAs($stationHead)->post($approve, ['basis' => 'received', 'received_liters' => '31', 'notes' => 'Delivery verified successfully.'])
+            ->assertSessionHasNoErrors()->assertSessionHas('success', 'Delivery approved. Actual received liters were added to inventory.');
+        $this->post($approve, ['basis' => 'received'])->assertConflict();
+        $this->post($reject, $rejection + ['notes' => $reason])->assertConflict();
+        $this->assertSame('125.00', $tank->fresh()->current_liters);
+        $this->assertSame(1, DB::table('inventory_entries')->where('kind', 'delivery')->count());
+        $this->assertDatabaseHas('inventory_entries', ['kind' => 'delivery', 'reference' => 'TO-APPROVE', 'change_qty' => 25]);
+
+        foreach ([[$rejected, $manager, 'rejected', $reason], [$approved, $stationHead, 'approved', 'Delivery verified successfully.']] as [$delivery, $reviewer, $status, $notes]) {
+            $this->assertDatabaseHas('deliveries', [
+                'id' => $delivery->id, 'status' => $status, 'notes' => $notes,
+                'approved_by' => $reviewer->id, 'reviewed_by_name' => $reviewer->name, 'approved_at' => '2026-12-14 02:15:30',
+            ]);
+            $audit = AuditLog::forModel(Delivery::class, $delivery->id)->where('action', 'updated')->sole();
+            $this->assertSame($reviewer->id, $audit->user_id);
+            $this->assertSame('pending', $audit->old_values['status']);
+            $this->assertSame($status, $audit->new_values['status']);
+            $this->assertSame($notes, $audit->new_values['notes']);
+        }
+
+        $manager->update(['name' => 'Changed Account Name']);
+        $this->get($index)->assertOk()->assertDontSee('data-review-decision', false)
+            ->assertSee('station-status-good">Approved', false)->assertSee('station-status-warning">Rejected', false)
+            ->assertSee('Review Manager')->assertSee('Review Station Head')->assertSee('2026-12-14 10:15:30')->assertSee($reason);
+        $this->get(route('audit.index', ['action' => 'updated', 'record' => $rejected->id]))
+            ->assertOk()->assertSee($reason);
+    }
+
+    public function test_delivery_capacity_and_legacy_records_are_handled_without_reposting_stock(): void
+    {
+        $manager = User::factory()->create(['name' => 'Historical Reviewer', 'is_active' => true])->assignRole('Immediate Manager');
+        $tank = FuelTank::create([
+            'code' => 'CAPACITY', 'name' => 'Extreme91', 'product_type' => 'gasoline',
+            'capacity_liters' => '100', 'current_liters' => '90', 'price_per_liter' => '53',
+        ]);
+        $this->actingAs($manager)->post(route('shift.open'), ['slot' => 'morning', 'opening_cash' => 0])->assertSessionHasNoErrors();
+        $input = [
+            'fuel_tank_id' => $tank->id, 'supplier' => 'Legacy supplier', 'invoice_liters' => '20',
+            'received_liters' => '10.01', 'delivered_at' => now(config('app.station_timezone'))->format('Y-m-d\TH:i'),
+        ];
+        $this->post(route('delivery.store'), $input + ['delivery_no' => 'OVER-CAPACITY'])->assertSessionHasNoErrors();
+        $atCapacity = Delivery::where('delivery_no', 'OVER-CAPACITY')->sole();
+        $legacy = Delivery::create([
+            'delivery_no' => 'LEGACY-REVIEW', 'fuel_tank_id' => $tank->id, 'supplier' => 'Legacy supplier',
+            'invoice_liters' => '20', 'status' => 'rejected', 'approved_by' => $manager->id,
+            'approved_at' => '2026-12-13 03:00:00', 'notes' => 'Approved.',
+        ]);
+        $index = route('delivery.index');
+        $this->get($index)->assertOk()->assertSee('Review reason requires verification')
+            ->assertSee('Historical Reviewer')->assertSee('2026-12-13 11:00:00')->assertDontSee('Approved.');
+        $this->assertSame('Approved.', $legacy->fresh()->notes);
+        $this->post(route('delivery.post', $legacy), ['basis' => 'received'])->assertConflict();
+        $this->from($index)->post(route('delivery.post', $atCapacity), [
+            'basis' => 'received', '_review_delivery' => (string) $atCapacity->id,
+        ])->assertSessionHasErrors('quantity');
+        $this->get($index)->assertOk()->assertSee('Stock or tank capacity exceeded for Extreme91.');
+        $this->assertSame('90.00', $tank->fresh()->current_liters);
+        $this->assertDatabaseMissing('inventory_entries', ['kind' => 'delivery']);
+        $this->assertSame('pending', $atCapacity->fresh()->status);
+        $this->assertNull($atCapacity->fresh()->approved_at);
+        $this->assertFalse(AuditLog::forModel(Delivery::class, $atCapacity->id)->where('action', 'updated')->exists());
+
+        $this->post(route('delivery.store'), array_replace($input, [
+            'delivery_no' => 'ALREADY-POSTED', 'received_liters' => '1',
+        ]))->assertSessionHasNoErrors();
+        $posted = Delivery::where('delivery_no', 'ALREADY-POSTED')->sole();
+        DB::table('inventory_entries')->insert([
+            'item_type' => 'fuel', 'item_id' => $tank->id, 'kind' => 'delivery', 'reference' => $posted->delivery_no,
+            'before_qty' => '89', 'change_qty' => '1', 'after_qty' => '90',
+        ]);
+        $this->post(route('delivery.post', $posted), ['basis' => 'received'])->assertSessionHasErrors('delivery');
+        $this->assertSame(1, DB::table('inventory_entries')->where('kind', 'delivery')->count());
+        $this->assertSame('90.00', $tank->fresh()->current_liters);
+        $this->assertSame('pending', $posted->fresh()->status);
+
+        $this->post(route('delivery.store'), array_replace($input, [
+            'delivery_no' => 'EXACT-CAPACITY', 'received_liters' => '10',
+        ]))->assertSessionHasNoErrors();
+        $exact = Delivery::where('delivery_no', 'EXACT-CAPACITY')->sole();
+        $this->post(route('delivery.post', $exact), ['basis' => 'received'])->assertSessionHasNoErrors();
+        $this->assertSame('100.00', $tank->fresh()->current_liters);
+    }
+
+    public function test_fuel_grade_navigation_and_updates_use_the_existing_tank_prices_and_sales_history(): void
+    {
+        $manager = User::factory()->create(['is_active' => true])->assignRole('Immediate Manager');
+        $cashier = User::factory()->create(['is_active' => true])->assignRole('Cashier');
+        $grade = FuelProduct::create(['name' => 'Original Test Grade', 'product_type' => 'Gasoline']);
+        $tank = $grade->tanks()->create([
+            'code' => 'GRADE-POS', 'name' => $grade->name, 'product_type' => $grade->product_type,
+            'capacity_liters' => '80', 'current_liters' => '40', 'price_per_liter' => '53.1234',
+        ]);
+        $index = route('inventory.index');
+        $edit = route('inventory.grade', $grade);
+        $this->actingAs($cashier)->get($index)->assertOk()->assertDontSee('Edit Fuel Grades')->assertDontSee('id="inventory-grades"', false);
+        $this->post($edit, ['name' => 'Forbidden', 'product_type' => 'Diesel'])->assertForbidden();
+        $this->post(route('shift.open'), ['slot' => 'morning', 'opening_cash' => 0])->assertSessionHasNoErrors();
+        $this->post(route('pos.cart'), ['type' => 'fuel', 'item_id' => $tank->id, 'basis' => 'liters', 'amount' => 2])->assertSessionHasNoErrors();
+        $this->post(route('pos.checkout'), ['checkout_key' => session('checkout_key'), 'payment_method' => 'cash', 'amount_tendered' => 120])
+            ->assertSessionHasNoErrors();
+        $item = Sale::sole()->items()->sole();
+
+        $this->actingAs($manager)->get($index)->assertOk()->assertSeeInOrder([
+            'href="#inventory-fuel">Fuel Tanks', 'href="#inventory-lubricant">Lubricant Products',
+            'href="#station-promotion">Station Promotion', 'href="#inventory-grades">Edit Fuel Grades',
+            'id="inventory-fuel"', 'id="inventory-lubricant"', 'id="station-promotion"', 'id="inventory-grades"',
+        ], false)->assertSee($edit);
+        $this->from($index)->post($edit, [
+            '_grade_id' => $grade->id, 'name' => 'Updated Test Grade', 'product_type' => '',
+        ])->assertSessionHasErrors('product_type');
+        $this->assertSame('Original Test Grade', $grade->fresh()->name);
+        $this->post($edit, ['name' => 'Updated Test Grade', 'product_type' => 'Premium Gasoline'])->assertSessionHasNoErrors();
+        $this->get($index)->assertOk()->assertSee('Updated Test Grade')->assertSee('Premium Gasoline')->assertSee('53.1234');
+        $this->actingAs($cashier)->get(route('pos.index'))->assertOk()
+            ->assertSee('Updated Test Grade')->assertSee('53.1234')
+            ->assertViewHas('tanks', fn ($tanks) => $tanks->sole()->product_type === 'Premium Gasoline');
+        $this->assertSame('53.1234', $tank->fresh()->price_per_liter);
+        $this->assertSame('53.1234', $item->fresh()->unit_price);
+        $this->assertSame('Original Test Grade', $item->fresh()->description);
+        $this->assertSame('38.00', $tank->fresh()->current_liters);
     }
 
     public function test_master_data_promotions_voids_deposits_and_access_changes_are_audited(): void

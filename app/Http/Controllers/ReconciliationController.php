@@ -21,7 +21,7 @@ class ReconciliationController extends Controller
             ->join('lubricant_products as products', 'products.id', '=', 'counts.lubricant_product_id')
             ->select('counts.shift_id', 'counts.lubricant_product_id', 'counts.pos_quantity',
                 'counts.expected', 'counts.physical', 'counts.notes', 'products.name', 'products.pack_size')
-            ->latest('counts.id')->paginate(40);
+            ->latest('counts.id')->paginate(10)->withQueryString();
 
         return view('station.lubricants', compact('shift', 'products', 'counts'));
     }

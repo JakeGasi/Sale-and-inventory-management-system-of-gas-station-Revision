@@ -48,7 +48,9 @@ class ReportController extends Controller
             $trend[] = $bucket->format($period === 'yearly' ? 'M' : 'H:i');
         }
         $trendTotals = $salesReport->bucketTotals($sales, $buckets);
-        $recent = $sales->with('cashier')->latest()->paginate(30)->withQueryString();
+        $printing = $request->boolean('print');
+        $transactions = $sales->with('cashier')->latest('created_at')->latest('id');
+        $recent = $printing ? $transactions->get() : $transactions->paginate(10)->withQueryString();
 
         $inventory = [];
         foreach (['fuel' => FuelTank::all(), 'lubricant' => LubricantProduct::all()] as $type => $items) {
@@ -67,7 +69,7 @@ class ReportController extends Controller
             }
         }
 
-        return view('reports.index', compact('period', 'date', 'year', 'localStart', 'total', 'count', 'payments', 'recent', 'inventory', 'fuelSales', 'trend', 'trendTotals'));
+        return view('reports.index', compact('period', 'date', 'year', 'localStart', 'total', 'count', 'payments', 'recent', 'inventory', 'fuelSales', 'trend', 'trendTotals', 'printing'));
     }
 
     public function audit(Request $request)
@@ -89,7 +91,7 @@ class ReportController extends Controller
         }
 
         return view('station.audit', [
-            'logs' => $logs->paginate(40)->withQueryString(),
+            'logs' => $logs->paginate(10)->withQueryString(),
             'actions' => AuditLog::distinct()->orderBy('action')->pluck('action'),
             'filters' => $filters,
         ]);
@@ -99,7 +101,7 @@ class ReportController extends Controller
     {
         return view('station.variances', [
             'variances' => Variance::with('shift', 'tank', 'product', 'approver', 'reversal.actor', 'precedingReversal')
-                ->orderByRaw("status = 'open' DESC")->latest('id')->paginate(40),
+                ->orderByRaw("status = 'open' DESC")->latest('id')->paginate(10)->withQueryString(),
         ]);
     }
 }

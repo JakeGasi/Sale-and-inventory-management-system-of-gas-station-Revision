@@ -18,19 +18,32 @@ class UserController extends Controller
     {
         $filter = $request->validate(['q' => 'nullable|string|max:100']);
         $search = $filter['q'] ?? '';
-        $users = User::with('roles')->orderBy('name')->get();
+        $users = User::with('roles')->orderBy('name')->orderBy('id');
+        if ($search !== '') {
+            $connection = $users->getConnection();
+            $driver = $connection->getDriverName();
+            $fields = "LOWER(CONCAT(name, ' ', email, ' ', COALESCE(employee_id, '')))";
+            if ($driver === 'sqlite') {
+                $connection->getPdo()->sqliteCreateFunction('staff_lower', Str::lower(...), 1);
+                $fields = "staff_lower(name || ' ' || email || ' ' || COALESCE(employee_id, ''))";
+            } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
+                $fields = 'BINARY '.$fields;
+            }
+            $needle = strtr(Str::lower($search), ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $users->whereRaw("$fields LIKE ? ESCAPE '!'", ['%'.$needle.'%']);
+        }
+
+        $staffSummary = ['Total staff' => User::count()];
+        foreach (['Managers' => ['Immediate Manager', 'System Admin'], 'Cashiers' => ['Cashier'], 'Attendants' => ['Pump Attendant']] as $label => $names) {
+            $staffSummary[$label] = User::whereHas('roles', fn ($roles) => $roles->whereIn('name', $names))->count();
+        }
 
         return view('users.index', [
-            'users' => $search === '' ? $users : $users->filter(fn (User $user) =>
-                Str::contains(implode(' ', [$user->name, $user->email, $user->employee_id]), $search, ignoreCase: true)),
+            'users' => $users->paginate(10)->appends($filter)->fragment('staff-accounts-heading'),
             'search' => $search,
-            'staffSummary' => [
-                'Total staff' => $users->count(),
-                'Managers' => $users->filter(fn (User $user) => $user->hasAnyRole(['Immediate Manager', 'System Admin']))->count(),
-                'Cashiers' => $users->filter(fn (User $user) => $user->hasRole('Cashier'))->count(),
-                'Attendants' => $users->filter(fn (User $user) => $user->hasRole('Pump Attendant'))->count(),
-            ],
-            'activeSystemAdmins' => $users->filter(fn (User $user) => $user->is_active && $user->hasRole('System Admin', 'web'))->count(),
+            'staffSummary' => $staffSummary,
+            'activeSystemAdmins' => User::where('is_active', true)->whereHas('roles', fn ($roles) =>
+                $roles->where('name', 'System Admin')->where('guard_name', 'web'))->count(),
             'roles' => Role::with('permissions')->where('guard_name', 'web')->orderBy('name')->get(),
         ]);
     }
@@ -92,7 +105,8 @@ class UserController extends Controller
             $request->merge(['email' => Str::lower($email)]);
         }
 
-        $editUrl = route('users.index', ['edit' => $user->id]).'#staff-'.$user->id;
+        $listOptions = Arr::only($request->query(), ['q', 'page']);
+        $editUrl = route('users.index', ['edit' => $user->id] + $listOptions).'#staff-'.$user->id;
 
         try {
             $data = $request->validateWithBag('staffDetails', [
@@ -115,7 +129,7 @@ class UserController extends Controller
                 ->errorBag('staffDetails')->redirectTo($editUrl);
         }
 
-        return redirect()->to(route('users.index').'#staff-'.$user->id)->with('success', 'Staff details updated.');
+        return redirect()->to(route('users.index', $listOptions).'#staff-'.$user->id)->with('success', 'Staff details updated.');
     }
 
     public function destroy(Request $request, User $user, StationInventory $inventory)

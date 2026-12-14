@@ -1,7 +1,7 @@
 @extends('layouts.station')
 @section('title', 'Sales and inventory reports')
 @section('content')
-<form method="get" class="card card-body mb-3" data-report-period>
+<form method="get" class="card card-body mb-3 station-page-controls station-report-controls" data-report-period>
     <div class="station-actions">
         <label>Period <select class="form-select" name="period">
             <option value="daily">Daily</option>@can('report.yearly')<option value="yearly" @selected($period === 'yearly')>Yearly</option>@endcan
@@ -10,7 +10,12 @@
         <label data-period-field="yearly">Year <input class="form-control" name="year" type="number" min="2000" max="2100" value="{{ $year }}"></label>
         <div class="station-form-buttons">
             <button class="btn btn-warning">Run report</button>
-            <button type="button" class="btn btn-outline-primary" onclick="window.print()">Print report</button>
+            @if($printing)
+                <button type="button" class="btn btn-outline-primary" onclick="window.print()">Print report</button>
+            @else
+                <a class="btn btn-outline-primary" target="_blank" rel="noopener"
+                   href="{{ route('reports.index', ['period' => $period, 'date' => $date, 'year' => $year, 'print' => 1]) }}">Print report</a>
+            @endif
         </div>
     </div>
 </form>
@@ -45,15 +50,19 @@
     </section>
     <section class="card card-body">
         <h3 class="h5">{{ $period === 'yearly' ? 'Monthly sales trend' : 'Daily sales trend' }}</h3>
-        @php($peak = max(1, max($trendTotals)))
-        <ol class="station-report-trend" style="--station-report-buckets: {{ count($trend) }}">
-            @foreach($trend as $index => $label)
-                <li>
-                    <span title="₱{{ number_format($trendTotals[$index], 2) }}" aria-hidden="true" style="--station-report-bar: {{ max(0, 100 * $trendTotals[$index] / $peak) }}%"></span>
-                    <small>{{ $label }} <span class="visually-hidden">₱{{ number_format($trendTotals[$index], 2) }}</span></small>
-                </li>
-            @endforeach
-        </ol>
+        @if($count > 0)
+            @php($peak = max(1, max($trendTotals)))
+            <ol class="station-report-trend" style="--station-report-buckets: {{ count($trend) }}">
+                @foreach($trend as $index => $label)
+                    <li>
+                        <span title="₱{{ number_format($trendTotals[$index], 2) }}" aria-hidden="true" style="--station-report-bar: {{ max(0, 100 * $trendTotals[$index] / $peak) }}%"></span>
+                        <small>{{ $label }} <span class="visually-hidden">₱{{ number_format($trendTotals[$index], 2) }}</span></small>
+                    </li>
+                @endforeach
+            </ol>
+        @else
+            <p class="text-secondary mb-0">No completed sales in this period.</p>
+        @endif
     </section>
 </div>
 <section class="card card-body mb-3">
@@ -70,7 +79,7 @@
 <p>Historical quantities are available from the first tracked movement for each item. Earlier dates may have incomplete inventory history.</p>
 <div class="table-responsive mb-3" tabindex="0" role="region" aria-label="Inventory report"><table class="table">
     <thead><tr><th>Item</th><th>Unit</th><th class="station-number">Opening</th><th class="station-number">Receipts</th><th class="station-number">Sales deductions</th><th class="station-number">Voids restored</th><th class="station-number">Adjustments</th><th class="station-number">Closing</th><th>Ledger starts</th></tr></thead>
-    <tbody>@foreach($inventory as $row)
+    <tbody>@forelse($inventory as $row)
         @php($tracked = $row['trackedAt'] && \Carbon\Carbon::parse($row['trackedAt'], 'UTC')->lt($period === 'yearly' ? $localStart->addYear() : $localStart->addDay()))
         <tr><td>{{ $row['type'] === 'fuel' ? $row['item']->code.' · ' : '' }}{{ $row['item']->name }}</td><td>{{ $row['type'] === 'fuel' ? 'L' : 'packages' }}</td>
         @if($tracked)
@@ -80,7 +89,7 @@
             <td colspan="6">No ledger history for this period</td>
         @endif
         <td class="station-time">{{ $row['trackedAt'] ? \Carbon\Carbon::parse($row['trackedAt'], 'UTC')->timezone(config('app.station_timezone'))->format('Y-m-d H:i') : '—' }}</td></tr>
-    @endforeach</tbody>
+    @empty <tr><td colspan="9">No inventory items are configured.</td></tr> @endforelse</tbody>
 </table></div>
 <h3 class="h5">Transaction detail</h3>
 <div class="table-responsive" tabindex="0" role="region" aria-label="Transaction detail"><table class="table">
@@ -90,5 +99,9 @@
             <td class="station-time">{{ $sale->created_at->timezone(config('app.station_timezone'))->format('Y-m-d H:i') }}</td><td>{{ $sale->cashier?->name }}</td><td class="station-number">₱{{ number_format($sale->total, 2) }}</td></tr>
     @empty <tr><td colspan="4">No transactions in this period.</td></tr> @endforelse</tbody>
 </table></div>
-<div class="no-print">{{ $recent->links('pagination::bootstrap-5') }}</div>
+@if($printing)
+    <script>window.addEventListener('load', () => window.print());</script>
+@else
+    {{ $recent->onEachSide(1)->links('station.partials.pagination', ['label' => 'Report transactions']) }}
+@endif
 @endsection

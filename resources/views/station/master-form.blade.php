@@ -1,6 +1,7 @@
 @php($fuel = $type === 'fuel')
 <form class="row g-2 py-2" method="post" action="{{ route($fuel ? 'inventory.tank' : 'inventory.lubricant', $record ? [$record] : []) }}">
     @csrf
+    @if($record)<input type="hidden" name="_record_details" value="{{ $detailsId }}">@endif
     @if($fuel)
         <label class="col-md-3">Tank code <input class="form-control" name="code" value="{{ $record?->code }}" maxlength="20" required></label>
         <p class="col-12 mb-0">Enter an existing grade and type to assign this tank, or enter a new grade.</p>

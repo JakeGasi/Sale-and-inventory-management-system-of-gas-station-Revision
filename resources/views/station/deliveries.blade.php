@@ -4,7 +4,9 @@
 <section class="card card-body mb-3">
     <div class="station-section-heading mb-2">
         <h2 class="h5 mb-0">Latest delivery</h2>
-        @if($latestDelivery)<span @class(['badge', 'station-status-good' => $latestDelivery->status === 'approved', 'station-status-warning' => $latestDelivery->status === 'rejected', 'text-bg-warning' => $latestDelivery->status === 'pending'])>{{ ucfirst($latestDelivery->status) }}</span>@endif
+        @if($latestDelivery)
+            @include('station.partials.delivery-status', ['status' => $latestDelivery->status])
+        @endif
     </div>
     @if($latestDelivery)
         <dl class="station-summary station-panel mb-0">
@@ -76,7 +78,22 @@
 <div class="card-header"><h2 class="h5 mb-0">Delivery records</h2></div>
 <div class="table-responsive" tabindex="0" role="region" aria-label="Fuel delivery records">
 <table class="table align-middle">
-    <thead><tr><th>Reference / delivery time</th><th>Supplier / tank</th><th class="station-number">Declared (L)</th><th>Unloading record</th><th class="station-number">Actual received (L)</th><th class="station-number">Variance (L)</th><th class="station-number">Posted (L)</th><th>Review</th></tr></thead>
+    <thead>
+        <tr>
+            <th scope="col">Reference / delivery time</th>
+            <th scope="col">Supplier / tank</th>
+            <th scope="col" class="station-number">Declared (L)</th>
+            <th scope="col">Unloading record</th>
+            <th scope="col" class="station-number">Actual received (L)</th>
+            <th scope="col" class="station-number">Variance (L)</th>
+            <th scope="col" class="station-number">Posted (L)</th>
+            <th scope="col">Review Status</th>
+            <th scope="col">Reviewed By</th>
+            <th scope="col">Reviewed At</th>
+            <th scope="col">Remarks</th>
+            <th scope="col" class="station-delivery-actions">Actions</th>
+        </tr>
+    </thead>
     <tbody>@forelse($deliveries as $delivery)
         @php
             $received = $delivery->receivedLiters();
@@ -106,34 +123,30 @@
                 @if($received === null && $variance !== null)<small class="d-block text-secondary">Historical</small>@endif
             </td>
             <td class="station-number">{{ $delivery->posted_liters === null ? '—' : number_format($delivery->posted_liters, 2) }} {{ $delivery->posting_basis ? ucfirst($delivery->posting_basis) : '' }}</td>
-            <td><span class="badge {{ $delivery->status === 'pending' ? 'text-bg-warning' : 'text-bg-light' }}">{{ ucfirst($delivery->status) }}</span>
-                @if($delivery->notes)<br>{{ $delivery->notes }}@endif
+            <td>@include('station.partials.delivery-status', ['status' => $delivery->status])</td>
+            <td>{{ $delivery->reviewerName() ?? '—' }}</td>
+            <td class="text-nowrap">
+                @if($delivery->approved_at)
+                    <time class="station-time" datetime="{{ $delivery->approved_at->toAtomString() }}">{{ $delivery->approved_at->timezone(config('app.station_timezone'))->format('Y-m-d H:i:s') }}</time>
+                @else
+                    —
+                @endif
+            </td>
+            <td class="station-delivery-remarks">{{ $delivery->reviewRemarks() ?? '—' }}</td>
+            <td class="station-delivery-actions">
                 @can('delivery.approve')
                     @if($delivery->status === 'pending')
-                    <details class="mt-2">
-                        <summary class="btn btn-sm btn-outline-primary text-nowrap">Review delivery</summary>
-                        <form action="{{ route('delivery.post', $delivery) }}" method="post" class="d-grid gap-2 mt-2 station-review-form">
-                            @csrf
-                            <label>Decision <select class="form-select form-select-sm" name="basis" required>
-                                <option value="">Select decision</option>
-                                <option value="received">Post actual received liters</option>
-                                <option value="reject">Reject delivery</option>
-                            </select></label>
-                            @if($received === null)
-                                <label>Actual received liters to approve
-                                    <input class="form-control form-control-sm" name="received_liters" type="number" min=".01" max="9999999999.99" step=".01">
-                                </label>
-                            @endif
-                            <label>Decision reason <input class="form-control form-control-sm" name="notes" required></label>
-                            <button class="btn btn-sm btn-warning justify-self-start">Save decision</button>
-                        </form>
-                    </details>
+                        @include('station.partials.delivery-review')
+                    @else
+                        —
                     @endif
+                @else
+                    —
                 @endcan
             </td>
         </tr>
-    @empty<tr><td class="station-empty" colspan="8">No deliveries recorded.</td></tr>@endforelse</tbody>
+    @empty<tr><td class="station-empty" colspan="12">No deliveries recorded.</td></tr>@endforelse</tbody>
 </table></div>
+{{ $deliveries->onEachSide(1)->links('station.partials.pagination', ['label' => 'Delivery records']) }}
 </section>
-{{ $deliveries->links('pagination::bootstrap-5') }}
 @endsection

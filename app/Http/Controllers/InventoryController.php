@@ -24,9 +24,12 @@ class InventoryController extends Controller
     public function index()
     {
         return view('station.inventory', [
-            'tanks' => FuelTank::with('charts')->get(),
+            'activeTanks' => FuelTank::where('is_active', true)->withChartCoverage()->orderBy('id')->get(),
+            'tanks' => FuelTank::with('charts')->withChartCoverage()->orderBy('id')->paginate(10, pageName: 'tanks_page')
+                ->withQueryString()->fragment('inventory-fuel'),
             'grades' => FuelProduct::orderBy('name')->get(),
-            'products' => LubricantProduct::all(),
+            'products' => LubricantProduct::orderBy('id')->paginate(10, pageName: 'lubricants_page')
+                ->withQueryString()->fragment('inventory-lubricant'),
             'promotion' => DB::table('station_settings')->find(1),
         ]);
     }

@@ -76,6 +76,6 @@
             </tbody>
         </table>
     </div>
+    {{ $transactions->onEachSide(1)->links('station.partials.pagination', ['label' => 'Completed transactions']) }}
 </section>
-<div class="mt-3 no-print">{{ $transactions->links('pagination::bootstrap-5') }}</div>
 @endsection
