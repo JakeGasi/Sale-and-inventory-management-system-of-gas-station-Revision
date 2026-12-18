@@ -8,6 +8,8 @@ class Shift extends Model
 {
     use Auditable;
 
+    public const ACTIVE_SHIFT_MESSAGE = 'An active shift already exists. Please close it before opening a new shift.';
+
     protected $fillable = [
         'shift_code','shift_date','slot','opened_by','closed_by',
         'opened_at','closed_at','opening_cash','expected_cash',
@@ -32,6 +34,13 @@ class Shift extends Model
     public function deposits()   { return $this->hasMany(CashDeposit::class); }
 
     public function scopeOpen($q) { return $q->where('status', 'open'); }
+
+    public function recordClosing(array $values): void
+    {
+        $before = $this->getRawOriginal();
+        $this->fill($values)->saveQuietly();
+        self::writeAudit($this, 'closed', $before, $this->getChanges());
+    }
 
     public static function current(): ?self {
         return static::where('status', 'open')->latest('opened_at')->first();

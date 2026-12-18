@@ -2,11 +2,18 @@
     <header class="station-section-heading station-shift-header">
         <div>
             <h3 class="h6 mb-0">{{ $shift->shift_code }}</h3>
-            <p class="small mb-0">{{ $shift->shift_date->format('Y-m-d') }} · {{ ucfirst($shift->slot) }}</p>
+            <p class="small mb-0">{{ $shift->opener?->name }} · {{ $shift->shift_date->format('Y-m-d') }} · {{ ucfirst($shift->slot) }}</p>
         </div>
         <span class="badge {{ $badgeClass }}">{{ ucfirst($shift->status) }}</span>
     </header>
-    <p>Cash sales <strong>₱{{ number_format($breakdown['cash'] ?? 0, 2) }}</strong> · Approved cash movements <strong>₱{{ number_format($cashMovement, 2) }}</strong></p>
+    <dl class="station-summary mb-3">
+        <div><dt>Opening float</dt><dd>₱{{ number_format($shift->opening_cash, 2) }}</dd></div>
+        <div><dt>Total cash sales</dt><dd>₱{{ number_format($breakdown['cash'] ?? 0, 2) }}</dd></div>
+        <div><dt>Total non-cash sales</dt><dd>₱{{ number_format($nonCashSales[$shift->id] ?? 0, 2) }}</dd></div>
+        <div><dt>Approved cash movements</dt><dd>₱{{ number_format($cashMovement, 2) }}</dd></div>
+        <div><dt>Expected drawer cash</dt><dd>₱{{ number_format($expected, 2) }}</dd></div>
+        <div><dt>Bank deposits (after closing)</dt><dd>₱{{ number_format($shift->deposits_sum_amount ?? 0, 2) }}</dd></div>
+    </dl>
     <h4 class="h6">Non-cash payments</h4>
     <dl class="station-summary mb-3">
         @foreach(['card'=>'Card','gcash'=>'GCash','maya'=>'Maya','pricelocq'=>'PriceLOCQ'] as $method => $label)
@@ -14,13 +21,24 @@
         @endforeach
     </dl>
     @if($isOpen)
-        @can('shift.close')
-            <form class="station-actions border-top pt-3 mb-3" action="{{ route('shift.close', $shift) }}" method="post">
+        @can('close-shift', $shift)
+            <form class="station-actions border-top pt-3 mb-3" action="{{ route('shift.close', $shift) }}" method="post"
+                  data-shift-close="{{ $expected }}">
                 @csrf
                 <h4 class="h6 w-100 mb-0">Close drawer</h4>
-                <label>Counted cash (₱) <input class="form-control" type="number" name="physical_cash" min="0" step=".01" required></label>
-                <label>Variance explanation <input class="form-control" name="notes" maxlength="500"></label>
-                <button class="btn btn-warning align-self-end">Close shift</button>
+                <label>Actual counted cash (₱)
+                    <input class="form-control" type="number" name="physical_cash" min="0" max="9999999999.99" step=".01"
+                           inputmode="decimal" value="{{ old('physical_cash') }}" required>
+                </label>
+                <dl class="station-summary w-100 mb-0" aria-live="polite">
+                    <div><dt>Cash variance</dt><dd data-cash-variance>—</dd></div>
+                    <div><dt>Variance status</dt><dd data-cash-status>Pending count</dd></div>
+                </dl>
+                <label>Explanation / reason
+                    <textarea class="form-control" name="notes" maxlength="500" aria-describedby="cash-explanation-{{ $shift->id }}">{{ old('notes') }}</textarea>
+                    <small id="cash-explanation-{{ $shift->id }}" data-cash-explanation>Required for a cash shortage or excess.</small>
+                </label>
+                <button type="submit" class="btn btn-warning align-self-end">Close shift</button>
             </form>
         @endcan
         @can('variance.approve')
@@ -33,7 +51,7 @@
             </form>
         @endcan
     @else
-        @if($shift->notes)<p>{{ $shift->notes }}</p>@endif
+        @if($shift->notes)<p><strong>Closing explanation</strong> {{ $shift->notes }}</p>@endif
         <h4 id="cash-deposits-{{ $shift->id }}" class="h6">Cash deposits</h4>
         <div class="table-responsive mb-3" tabindex="0" role="region" aria-labelledby="cash-deposits-{{ $shift->id }}">
             <table class="table align-middle">

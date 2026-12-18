@@ -11,14 +11,34 @@
                 default => 'L',
             };
             $format = fn ($value, $signed = false) => sprintf($signed ? '%+.*f' : '%.*f', $unit === 'packages' ? 0 : 2, $value).' '.$unit;
+            $closing = $unit === '₱' ? $variance->shift : null;
+            $closingExplanation = $closing?->notes;
+            $reviewNotes = $closingExplanation && str_starts_with((string) $variance->notes, $closingExplanation."\n")
+                ? substr($variance->notes, strlen($closingExplanation) + 1) : $variance->notes;
         @endphp
         <tr><td>#{{ $variance->id }} {{ ucfirst(str_replace('_', ' ', $variance->variance_type->value)) }}<br>{{ $variance->tank?->name ?? $variance->product?->name }}</td>
-        <td>{{ $variance->shift?->shift_code }}</td><td class="station-number">{{ $format($variance->expected_value) }}</td><td class="station-number">{{ $format($variance->actual_value) }}</td><td class="station-number">{{ $format($variance->variance_value, true) }}</td>
-        <td style="white-space: pre-line">{{ $variance->notes }}</td>
+        <td>
+            {{ $variance->shift?->shift_code }}
+            @if($closing)
+                <div class="small">Cashier {{ $closing->opener?->name }}</div>
+                @if($closing->closed_at)
+                    <div class="small">Closed {{ $closing->closed_at->timezone(config('app.station_timezone'))->format('M j, Y H:i') }}</div>
+                @endif
+                @if($closing->closer && $closing->closed_by !== $closing->opened_by)
+                    <div class="small">Closed by {{ $closing->closer->name }}</div>
+                @endif
+            @endif
+        </td><td class="station-number">{{ $format($variance->expected_value) }}</td><td class="station-number">{{ $format($variance->actual_value) }}</td><td class="station-number">{{ $format($variance->variance_value, true) }}</td>
+        <td>
+            @if(filled($closingExplanation))
+                <div><strong>Closing explanation</strong> <span style="white-space: pre-line">{{ $closingExplanation }}</span></div>
+            @endif
+            @if($reviewNotes !== $closingExplanation)<div style="white-space: pre-line">{{ $reviewNotes }}</div>@endif
+        </td>
         <td>
             @if($variance->status === 'open')
                 <div class="station-variance-actions">
-                    <span class="btn btn-sm btn-warning station-variance-open">{{ ucfirst($variance->reversal?->action ?? $variance->status) }}</span>
+                    <span class="btn btn-sm btn-warning station-variance-open">{{ $closing ? 'Pending Review' : 'Open' }}</span>
                     @can('review-variance')
                         <details>
                             <summary class="btn btn-sm btn-outline-primary">{{ $variance->precedingReversal ? 'Submit corrected review' : 'Review variance' }}</summary>

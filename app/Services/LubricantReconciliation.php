@@ -10,6 +10,28 @@ use Illuminate\Support\Facades\DB;
 
 class LubricantReconciliation
 {
+    public function snapshot(Shift $shift): void
+    {
+        $products = LubricantProduct::where(function ($query) use ($shift) {
+            $query->where('is_active', true)->orWhere('current_stock', '>', 0)
+                ->orWhereIn('id', DB::table('inventory_entries')->where('shift_id', $shift->id)
+                    ->where('item_type', 'lubricant')->select('item_id'))
+                ->orWhereIn('id', DB::table('lubricant_counts')->where('shift_id', $shift->id)->select('lubricant_product_id'));
+        })->get(['id', 'current_stock']);
+        $pos = $this->completedPackages($shift, $products->modelKeys());
+
+        // The station lock keeps the posted stock stable while the shift closes. This balance
+        // already includes POS sales and voids, deliveries, and authorized stock adjustments.
+        foreach ($products->chunk(250) as $batch) {
+            DB::table('shift_lubricant_balances')->insert($batch->map(fn (LubricantProduct $product) => [
+                'shift_id' => $shift->id,
+                'lubricant_product_id' => $product->id,
+                'expected' => $product->current_stock,
+                'pos_quantity' => (int) $pos->get($product->id, 0),
+            ])->all());
+        }
+    }
+
     public function forShift(Shift $shift, Collection $products): Collection
     {
         if ($products->isEmpty()) {
@@ -17,10 +39,7 @@ class LubricantReconciliation
         }
 
         $productIds = $products->pluck('id');
-        $pos = SaleItem::where('item_type', 'lubricant')->whereIn('lubricant_product_id', $productIds)
-            ->whereHas('sale', fn ($sales) => $sales->completed()->where('shift_id', $shift->id))
-            ->selectRaw('lubricant_product_id, SUM(qty) AS packages')
-            ->groupBy('lubricant_product_id')->pluck('packages', 'lubricant_product_id');
+        $pos = $this->completedPackages($shift, $productIds->all());
 
         $ledger = DB::table('inventory_entries')->where('item_type', 'lubricant')->whereIn('item_id', $productIds);
         $movements = $ledger->clone()->where('shift_id', $shift->id)->selectRaw(
@@ -47,5 +66,13 @@ class LubricantReconciliation
                     : (int) $openingStock + (int) ($movements->get($id)?->received_and_adjusted ?? 0) - $sold,
             ]];
         });
+    }
+
+    private function completedPackages(Shift $shift, array $productIds): Collection
+    {
+        return SaleItem::where('item_type', 'lubricant')->whereIntegerInRaw('lubricant_product_id', $productIds)
+            ->whereHas('sale', fn ($sales) => $sales->completed()->where('shift_id', $shift->id))
+            ->selectRaw('lubricant_product_id, SUM(qty) AS packages')
+            ->groupBy('lubricant_product_id')->pluck('packages', 'lubricant_product_id');
     }
 }

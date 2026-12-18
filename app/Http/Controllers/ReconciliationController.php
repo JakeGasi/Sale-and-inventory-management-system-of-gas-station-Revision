@@ -13,33 +13,77 @@ use Illuminate\Validation\ValidationException;
 
 class ReconciliationController extends Controller
 {
-    public function index()
+    public function index(Request $request, LubricantReconciliation $reconciliation)
     {
-        $shift = Shift::current();
-        $products = LubricantProduct::where('is_active', true)->orderBy('pack_size')->get();
+        $activeShift = Shift::current();
+        $shift = $request->filled('shift_id') ? Shift::findOrFail($request->integer('shift_id')) : $activeShift;
+        $closedBalances = DB::table('shift_lubricant_balances as balances')
+            ->leftJoin('lubricant_counts as counts', function ($join) {
+                $join->on('counts.shift_id', '=', 'balances.shift_id')
+                    ->on('counts.lubricant_product_id', '=', 'balances.lubricant_product_id');
+            });
+        $closedShifts = Shift::where('status', 'closed')->whereIn('id', DB::table('shift_lubricant_balances')->select('shift_id'))
+            ->addSelect(['pending_counts' => (clone $closedBalances)->whereColumn('balances.shift_id', 'shifts.id')
+                ->selectRaw('COUNT(*)')->where(function ($query) {
+                    $query->whereNull('counts.id')->orWhereColumn('counts.expected', '<>', 'balances.expected')
+                        ->orWhereColumn('counts.pos_quantity', '<>', 'balances.pos_quantity');
+                })])
+            ->latest('id')->paginate(10, pageName: 'reconciliation_shifts_page')->withQueryString();
+
+        $products = collect();
+        $balances = collect();
+        $shiftCounts = collect();
+        if ($shift) {
+            $shiftCounts = DB::table('lubricant_counts')->where('shift_id', $shift->id)->get()->keyBy('lubricant_product_id');
+            if ($shift->status === 'closed') {
+                $balances = DB::table('shift_lubricant_balances')->where('shift_id', $shift->id)->get()->keyBy('lubricant_product_id');
+                $products = LubricantProduct::whereIntegerInRaw('id', $balances->keys())->orderBy('pack_size')->get();
+            } else {
+                $products = LubricantProduct::where('is_active', true)->orderBy('pack_size')->get();
+                $balances = $reconciliation->forShift($shift, $products)->map(fn ($balance) => (object) $balance);
+            }
+        }
+
         $counts = DB::table('lubricant_counts as counts')
             ->join('lubricant_products as products', 'products.id', '=', 'counts.lubricant_product_id')
+            ->leftJoin('shift_lubricant_balances as balances', function ($join) {
+                $join->on('counts.shift_id', '=', 'balances.shift_id')
+                    ->on('counts.lubricant_product_id', '=', 'balances.lubricant_product_id');
+            })
             ->select('counts.shift_id', 'counts.lubricant_product_id', 'counts.pos_quantity',
-                'counts.expected', 'counts.physical', 'counts.notes', 'products.name', 'products.pack_size')
+                'counts.expected', 'counts.physical', 'counts.notes', 'products.name', 'products.pack_size',
+                'balances.expected as shift_end_expected', 'balances.pos_quantity as shift_end_pos_quantity')
             ->latest('counts.id')->paginate(10)->withQueryString();
 
-        return view('station.lubricants', compact('shift', 'products', 'counts'));
+        return view('station.lubricants', compact('activeShift', 'shift', 'products', 'balances', 'shiftCounts', 'closedShifts', 'counts'));
     }
 
     public function count(Request $request, StationInventory $inventory, LubricantReconciliation $reconciliation)
     {
         $data = $request->validate([
-            'lubricant_product_id' => 'required|exists:lubricant_products,id,is_active,1',
+            'lubricant_product_id' => 'required|integer|exists:lubricant_products,id',
             'shift_id' => 'sometimes|required|integer',
             'physical' => 'required|integer|min:0|max:9999999', 'notes' => 'nullable|string|max:255',
         ]);
         $inventory->transaction(function () use ($data, $request, $inventory, $reconciliation) {
-            $shift = $this->activeShift($inventory, $data['shift_id'] ?? null);
+            $shift = isset($data['shift_id']) ? Shift::findOrFail($data['shift_id']) : $inventory->shift();
             $product = LubricantProduct::findOrFail($data['lubricant_product_id']);
             $key = ['shift_id' => $shift->id, 'lubricant_product_id' => $product->id];
+
+            if ($shift->status === 'closed') {
+                $balance = DB::table('shift_lubricant_balances')->where($key)->first();
+                abort_unless($balance, 409, 'This product has no saved shift-end inventory balance.');
+                $expected = (int) $balance->expected;
+                $pos = (int) $balance->pos_quantity;
+            } else {
+                if (! $product->is_active) {
+                    throw ValidationException::withMessages(['lubricant_product_id' => 'Select an active lubricant product.']);
+                }
+                ['pos_quantity' => $pos, 'expected' => $expected] = $reconciliation->forShift($shift, collect([$product]))[$product->id];
+            }
+
             $previous = DB::table('lubricant_counts')->where($key)->first();
             abort_if($previous && (! $request->user()->can('variance.approve') || empty($data['notes'])), 403, 'A supervisor must explain any count correction.');
-            ['pos_quantity' => $pos, 'expected' => $expected] = $reconciliation->forShift($shift, collect([$product]))[$product->id];
             if ($expected === null || $expected < 0) {
                 throw ValidationException::withMessages(['physical' => 'Expected stock is unavailable for this product and shift.']);
             }
@@ -57,7 +101,8 @@ class ReconciliationController extends Controller
             $count = DB::table('lubricant_counts')->where($key)->first();
             $inventory->audit($previous ? 'corrected' : 'counted', 'lubricant_count', $count->id, (array) $previous, (array) $count);
 
-            if ($physical !== $expected) {
+            $sameDiscrepancy = $previous && (int) $previous->physical === $physical && (int) $previous->expected === $expected;
+            if ($physical !== $expected && ! $sameDiscrepancy) {
                 $shift->variances()->create([
                     'variance_type' => 'lubricant', 'lubricant_product_id' => $product->id,
                     'expected_value' => $expected, 'actual_value' => $physical,
@@ -68,15 +113,6 @@ class ReconciliationController extends Controller
         });
 
         return back()->with('success', 'Physical count saved.');
-    }
-
-    private function activeShift(StationInventory $inventory, int|string|null $requestedShift): Shift
-    {
-        $shift = $inventory->shift();
-        abort_if($requestedShift !== null && (int) $requestedShift !== $shift->id, 409,
-            'The active shift changed. Reload Lubricant Reconciliation before submitting.');
-
-        return $shift;
     }
 
     public function review(Request $request, Variance $variance, StationInventory $inventory)

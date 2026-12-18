@@ -75,6 +75,43 @@ document.querySelectorAll('[data-record-details]').forEach(button => {
     button.addEventListener('click', () => setExpanded(row.hidden));
 });
 
+document.querySelectorAll('[data-shift-close]').forEach(form => {
+    const cash = form.elements.physical_cash;
+    const notes = form.elements.notes;
+    const varianceOutput = form.querySelector('[data-cash-variance]');
+    const status = form.querySelector('[data-cash-status]');
+    const help = form.querySelector('[data-cash-explanation]');
+    const missingExplanation = 'Enter an explanation for the cash shortage or excess before closing.';
+    const wholePesos = new Intl.NumberFormat('en-PH');
+
+    const toCents = amount => {
+        const negative = amount.startsWith('-');
+        const [whole, fraction = ''] = (negative ? amount.slice(1) : amount).split('.');
+        const cents = BigInt(whole || '0') * 100n + BigInt(fraction.padEnd(2, '0'));
+        return negative ? -cents : cents;
+    };
+    const expected = toCents(form.dataset.shiftClose);
+    const update = () => {
+        const valid = cash.validity.valid && /^-?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(cash.value);
+        const variance = valid ? toCents(cash.value) - expected : 0n;
+        const absolute = variance < 0n ? -variance : variance;
+        const sign = variance < 0n ? '−' : variance > 0n ? '+' : '';
+        varianceOutput.textContent = valid
+            ? `${sign}₱${wholePesos.format(absolute / 100n)}.${String(absolute % 100n).padStart(2, '0')}`
+            : '—';
+        status.textContent = !valid ? 'Pending count' : variance < 0n ? 'Shortage' : variance > 0n ? 'Excess' : 'Balanced';
+        notes.required = variance !== 0n;
+        const missing = notes.required && notes.value.trim() === '';
+        notes.setCustomValidity(missing ? missingExplanation : '');
+        help.textContent = missing ? missingExplanation : 'Required for a cash shortage or excess.';
+        help.classList.toggle('text-danger', missing);
+    };
+
+    cash.addEventListener('input', update);
+    notes.addEventListener('input', update);
+    update();
+});
+
 const inventoryGrades = document.getElementById('inventory-grades');
 if (inventoryGrades) {
     const gradeLink = document.querySelector('a[href="#inventory-grades"]');

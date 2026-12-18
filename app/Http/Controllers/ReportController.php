@@ -100,7 +100,7 @@ class ReportController extends Controller
     public function variances()
     {
         return view('station.variances', [
-            'variances' => Variance::with('shift', 'tank', 'product', 'approver', 'reversal.actor', 'precedingReversal')
+            'variances' => Variance::with('shift.opener', 'shift.closer', 'tank', 'product', 'approver', 'reversal.actor', 'precedingReversal')
                 ->orderByRaw("status = 'open' DESC")->latest('id')->paginate(10)->withQueryString(),
         ]);
     }

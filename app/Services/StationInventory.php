@@ -16,10 +16,16 @@ class StationInventory
     // Serialize stock events and shift transitions at this single station.
     public function transaction(callable $operation): mixed
     {
-        return DB::transaction(function () use ($operation) {
-            $settings = DB::table('station_settings')->lockForUpdate()->find(1);
+        $connection = DB::connection();
 
-            return $operation($settings);
+        return $connection->transaction(function () use ($connection, $operation) {
+            $settings = $connection->table('station_settings')->where('id', 1);
+            if ($connection->getDriverName() === 'sqlite') {
+                // SQLite needs a write to acquire its lock before reading the station state.
+                (clone $settings)->update(['id' => 1]);
+            }
+
+            return $operation($settings->lockForUpdate()->firstOrFail());
         }, 3);
     }
 

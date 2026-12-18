@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\Shift;
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\URL;
@@ -34,6 +35,10 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('view-sales', fn (User $user) =>
             $user->can('sales.view') ||
             $user->can('report.daily')
+        );
+
+        Gate::define('close-shift', fn (User $user, Shift $shift) =>
+            $user->can('shift.close') && ($user->id === $shift->opened_by || $user->can('variance.approve'))
         );
 
         // Variance viewing permissions

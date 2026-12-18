@@ -39,7 +39,7 @@ Route::middleware(['auth', ActiveStationUser::class])->group(function () {
 
     Route::get('/shifts', [ShiftController::class, 'index'])->middleware('can:shift.view')->name('shift.index');
     Route::post('/shifts', [ShiftController::class, 'open'])->middleware('can:shift.open')->name('shift.open');
-    Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])->middleware('can:shift.close')->name('shift.close');
+    Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])->middleware('can:close-shift,shift')->name('shift.close');
     Route::post('/shifts/{shift}/movements', [ShiftController::class, 'movement'])->middleware('can:variance.approve')->name('shift.movement');
     Route::post('/shifts/{shift}/deposits', [ShiftController::class, 'deposit'])->middleware('can:cash.deposit')->name('shift.deposit');
 
